@@ -96,7 +96,7 @@ const STEER: f32 = 0.14;
 /// Closer to the salt than this there is nothing to steer for, mm.
 const THERE: f32 = 0.7;
 
-pub const TERMS: usize = 6;
+pub const TERMS: usize = 7;
 
 /// Means over the dishes each applies to.
 #[derive(Clone, Copy, Default, Debug)]
@@ -111,25 +111,28 @@ pub struct Score {
     pub steer: f32,
     /// Like `shape`, for the real way of backing up just after a drop of repellent.
     pub back: f32,
+    /// 0 when every joint moves like the real one. Grows with the square of each joint's miss, so one
+    /// stiff joint can't hide among 24.
+    pub joints: f32,
     /// Body lengths per second, headward. Not trained on. Real worms made 0.232.
     pub speed: f32,
 }
 
 impl Score {
     pub fn total(&self, seeking: f32) -> f32 {
-        8.0 * self.shape + 8.0 * self.back + self.straight + seeking * (self.salt + 4.0 * self.steer)
+        8.0 * self.shape + 8.0 * self.joints + 8.0 * self.back + self.straight + seeking * (self.salt + 4.0 * self.steer)
     }
 
     pub fn names() -> [&'static str; TERMS] {
-        ["shape", "straight", "salt", "steer", "back", "speed"]
+        ["shape", "straight", "salt", "steer", "back", "joints", "speed"]
     }
 
     pub fn values(&self) -> [f32; TERMS] {
-        [self.shape, self.straight, self.salt, self.steer, self.back, self.speed]
+        [self.shape, self.straight, self.salt, self.steer, self.back, self.joints, self.speed]
     }
 
-    pub fn from_values([shape, straight, salt, steer, back, speed]: [f32; TERMS]) -> Self {
-        Self { shape, straight, salt, steer, back, speed }
+    pub fn from_values([shape, straight, salt, steer, back, joints, speed]: [f32; TERMS]) -> Self {
+        Self { shape, straight, salt, steer, back, joints, speed }
     }
 }
 
@@ -270,7 +273,7 @@ impl Way {
 pub(crate) struct Fit {
     way: Way,
     sum: [f32; JOINTS],
-    square: f32,
+    square: [f32; JOINTS],
     cos: [f32; JOINTS],
     sin: [f32; JOINTS],
 }
@@ -293,7 +296,7 @@ fn dizzy(turns: f32) -> f32 {
 
 impl Fit {
     pub(crate) fn new(way: Way) -> Self {
-        Self { way, sum: [0.0; JOINTS], square: 0.0, cos: [0.0; JOINTS], sin: [0.0; JOINTS] }
+        Self { way, sum: [0.0; JOINTS], square: [0.0; JOINTS], cos: [0.0; JOINTS], sin: [0.0; JOINTS] }
     }
 
     pub(crate) fn add(&mut self, k: usize, curvature: &[Lanes; JOINTS], l: usize) {
@@ -302,7 +305,7 @@ impl Fit {
         for j in 0..JOINTS {
             let x = curvature[j][l] / bend[j];
             self.sum[j] += x;
-            self.square += x * x;
+            self.square[j] += x * x;
             self.cos[j] += x * c;
             self.sin[j] += x * s;
         }
@@ -323,8 +326,26 @@ impl Fit {
         ((-y).atan2(x), x.hypot(y))
     }
 
+    /// How each joint's match changes as the start slides along the stride.
+    fn slide(&self, start: f32) -> [f32; JOINTS] {
+        std::array::from_fn(|j| {
+            let (s, c) = (start + self.way.real().1[j]).sin_cos();
+            -self.cos[j] * s - self.sin[j] * c
+        })
+    }
+
+    /// How far each joint is from the real crawl, 0 for exact and 1 for not bending.
+    fn miss(&self) -> [f32; JOINTS] {
+        let start = self.best().0;
+        std::array::from_fn(|j| {
+            let (s, c) = (start + self.way.real().1[j]).sin_cos();
+            let spread = self.square[j] - self.sum[j] * self.sum[j] / WINDOW as f32;
+            1.0 + (spread - 2.0 * (self.cos[j] * c - self.sin[j] * s)) / (0.5 * WINDOW as f32)
+        })
+    }
+
     fn shape(&self) -> f32 {
-        let spread = self.square - self.sum.iter().map(|s| s * s).sum::<f32>() / WINDOW as f32;
+        let spread = self.square.iter().sum::<f32>() - self.sum.iter().map(|s| s * s).sum::<f32>() / WINDOW as f32;
         (2.0 * self.best().1 - spread) / POWER
     }
 }
@@ -369,6 +390,18 @@ fn kinks(seen: &[[Fit; LANES]], set: &Setup, way: Way) -> ([Lanes; JOINTS], f32)
         }
     }
     (out, pairs.max(1.0))
+}
+
+/// Each joint's miss, averaged over all windows that ask for one way of moving.
+fn misses(seen: &[[Fit; LANES]], set: &Setup, way: Way) -> [f32; JOINTS] {
+    let mut out = [0.0; JOINTS];
+    let asked = set.asked(seen.len())[way as usize];
+    for (i, fits) in seen.iter().enumerate() {
+        for l in (0..LANES).filter(|&l| set.way(l, i) == Some(way)) {
+            fits[l].miss().iter().zip(&mut out).for_each(|(m, o)| *o += m / asked);
+        }
+    }
+    out
 }
 
 /// Radians a real worm would turn over the coming window.
@@ -451,6 +484,7 @@ pub fn live(b: &Brain, set: &Setup, seconds: f32) -> Score {
         }
     }
     for way in [Way::Ahead, Way::Back] {
+        out.joints -= misses(&seen, set, way).iter().map(|m| m * m).sum::<f32>() / JOINTS as f32;
         let (kink, pairs) = kinks(&seen, set, way);
         out.straight -= KINK * 2.0 * (0..PAIR).map(|l| kink.iter().map(|k| k[l] * k[l]).sum::<f32>()).sum::<f32>() / JOINTS as f32 / pairs;
     }

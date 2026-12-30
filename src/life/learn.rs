@@ -111,7 +111,7 @@ fn rewind(b: &Brain, shots: &[Shot], set: &Setup, aim: &Aim, slopes: &mut Slopes
     let z = [0.0f32; LANES];
     let d = &set.dish;
     let stiff = joint_stiffness();
-    let [shape, straight, salt, steer, back, _] = aim.price;
+    let [shape, straight, salt, steer, back, joints, _] = aim.price;
 
     let fits: Vec<[(f32, Fit); LANES]> = span
         .clone()
@@ -127,6 +127,20 @@ fn rewind(b: &Brain, shots: &[Shot], set: &Setup, aim: &Aim, slopes: &mut Slopes
     let late = (LATE * steps as f32) as usize;
     let asked = set.asked(span.len() / WINDOW);
     let seen: Vec<[Fit; LANES]> = fits.iter().map(|w| w.map(|f| f.1)).collect();
+    let missed = [Way::Ahead, Way::Back].map(|way| misses(&seen, set, way));
+    // Weighing joints unequally makes the score depend on where in the stride each window is said to start.
+    let on_start: Vec<Lanes> = (0..seen.len())
+        .map(|i| {
+            std::array::from_fn(|l| {
+                set.way(l, i).map_or(0.0, |w| {
+                    let (start, fit) = &fits[i][l];
+                    let slide = fit.slide(*start);
+                    let pull: f32 = (0..JOINTS).map(|j| missed[w as usize][j] * slide[j]).sum();
+                    4.0 * joints * pull / POWER / asked[w as usize] / fit.best().1
+                })
+            })
+        })
+        .collect();
     let on_kink = [Way::Ahead, Way::Back].map(|way| {
         let (kink, pairs) = kinks(&seen, set, way);
         let price = 2.0 * KINK * straight / JOINTS as f32 / pairs / WINDOW as f32;
@@ -176,10 +190,17 @@ fn rewind(b: &Brain, shots: &[Shot], set: &Setup, aim: &Aim, slopes: &mut Slopes
             for l in 0..LANES {
                 let (start, fit) = &fits[at / WINDOW][l];
                 let (real_bend, phase) = fit.way.real();
-                let price = 2.0 / POWER * set.way(l, at / WINDOW).map_or(0.0, |w| if w == Way::Ahead { shape / asked[0] } else { back / asked[1] });
+                let price = |j: usize| {
+                    set.way(l, at / WINDOW).map_or(0.0, |w| {
+                        let whole = if w == Way::Ahead { shape } else { back };
+                        2.0 / POWER * (whole + 2.0 * joints * missed[w as usize][j]) / asked[w as usize]
+                    })
+                };
                 for j in 0..JOINTS {
-                    let real = (angle(at) + start + phase[j]).cos();
-                    bend[j][l] = price * (real + fit.mean(j) - now.curvature[j][l] / real_bend[j]) / real_bend[j];
+                    let (ahead, real) = (angle(at) + start + phase[j]).sin_cos();
+                    bend[j][l] = (price(j) * (real + fit.mean(j) - now.curvature[j][l] / real_bend[j])
+                        - on_start[at / WINDOW][l] * ahead)
+                        / real_bend[j];
                     if let Some(way) = set.way(l, at / WINDOW) {
                         bend[j][l] -= on_kink[way as usize][j][l] / real_bend[j];
                     }
