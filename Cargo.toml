@@ -22,6 +22,7 @@ serde_json = "1"
 clap = { version = "4", features = ["derive"] }
 rayon = "1"
 nalgebra = "0.34"
+tiny_http = "0.12"
 
 [profile.release]
 lto = "fat"

@@ -1,9 +1,17 @@
 const $ = (id) => document.getElementById(id);
-const [wasm, brain, info, genes] = await Promise.all([
-  WebAssembly.instantiateStreaming(fetch("worm.wasm")),
-  fetch("data/brain.json").then((r) => r.json()),
-  fetch("data/worm.json").then((r) => r.json()),
-  fetch("data/worm.bin").then((r) => r.arrayBuffer()),
+const local = location.hostname === "localhost";
+const get = (u) => fetch(u).then((r) => (r.ok ? r : Promise.reject(new Error(`${u}: ${r.status}`))));
+async function fetchBrain(name) {
+  const b = await get("live/brain/" + name).then((r) => r.arrayBuffer()), n = new Uint32Array(b, 0, 1)[0];
+  return { generations: [...new Uint32Array(b, 4, n)], genes: b.slice(4 + 4 * n) };
+}
+let live = local && (await get("live/list").then((r) => r.json()));
+const [wasm, brain, info] = await Promise.all([
+  WebAssembly.instantiateStreaming(get("worm.wasm")),
+  get("data/brain.json").then((r) => r.json()),
+  local
+    ? fetchBrain(live.brains[0].name).then((b) => ({ ...b, chemicals: live.chemicals }))
+    : Promise.all([get("data/worm.json").then((r) => r.json()), get("data/worm.bin").then((r) => r.arrayBuffer())]).then(([i, genes]) => ({ ...i, genes })),
 ]);
 const W = wasm.instance.exports;
 const seed = () => (Math.random() * 2 ** 31) | 0;
@@ -22,7 +30,7 @@ function look() {
 }
 
 function think(stageIndex) {
-  new Float32Array(W.memory.buffer, W.stage_genes(stage), nGenes).set(new Float32Array(genes, stageIndex * nGenes * 4, nGenes));
+  new Float32Array(W.memory.buffer, W.stage_genes(stage), nGenes).set(new Float32Array(info.genes, stageIndex * nGenes * 4, nGenes));
   W.stage_think(stage);
   $("genv").textContent = info.generations[stageIndex];
 }
@@ -191,6 +199,18 @@ for (const [label, cs] of [["Backing up (AVA)", ["AVA"]], ["Going forward (AVB)"
   $("presets").append(b);
 }
 
+const reverseCells = ["AVA", "AVD", "AVE"];
+let driven = 0;
+function drive(way) {
+  driven = driven === way ? 0 : way;
+  for (const i of byClass(["AVB"])) W.stage_drive(stage, i, 6 * driven);
+  for (const i of byClass(reverseCells)) W.stage_drive(stage, i, -6 * driven);
+  $("forward").setAttribute("aria-pressed", driven === 1);
+  $("backward").setAttribute("aria-pressed", driven === -1);
+}
+$("forward").onclick = () => drive(1);
+$("backward").onclick = () => drive(-1);
+
 // Bars
 const bars = (id, names) => names.map((n) => { const d = document.createElement("div"), i = document.createElement("i"); d.append(n, i); $(id).append(d); return i; });
 const senseBars = bars("senses", SENSES.slice(0, 16)), chemBars = bars("chem", info.chemicals.map((c) => (/\d/.test(c) ? c.toUpperCase() : c[0].toUpperCase() + c.slice(1))));
@@ -215,8 +235,8 @@ function waveColumn(bend) {
 }
 
 // Lab
-{
-  const L = info.lab, pc = (v) => (v > 0 ? "+" : "") + Math.round(100 * v) + "%", rows = [];
+function showLab(L) {
+  const pc = (v) => (v > 0 ? "+" : "") + Math.round(100 * v) + "%", rows = [];
   const add = (what, sim, real, test) => rows.push(`<tr><td>${what}</td><td>${sim}</td><td>${real}</td><td>${test ? "<b>test</b>" : "trained"}</td></tr>`);
   add("Strides per second, on agar", L.normal.hz.toFixed(2), "0.26 to 0.36");
   add("Forward speed, mm/s", L.normal.forward.toFixed(2), "0.17 to 0.24");
@@ -235,11 +255,16 @@ function waveColumn(bend) {
   $("lab").innerHTML = `<tr><th>Measurement</th><th>Simulated</th><th>Real worm</th><th></th></tr>${rows.join("")}`;
 }
 
+if (!local) showLab(info.lab);
+
 // Run
-const last = info.generations.length - 1;
-$("gen").max = last; $("gen").value = last;
+function showStages() {
+  const last = info.generations.length - 1;
+  $("gen").max = last; $("gen").value = last;
+  think(last);
+}
 $("gen").oninput = () => think(+$("gen").value);
-think(last);
+showStages();
 W.stage_hunger(stage, 0.5);
 new ResizeObserver(size).observe(dish);
 size();
@@ -276,3 +301,36 @@ function frame(t) {
 drawDish(look());
 if (matchMedia("(prefers-reduced-motion: reduce)").matches) $("pause").click();
 requestAnimationFrame(frame);
+
+// Brains still in training, only on the machine that trains them
+if (local) {
+  $("live").hidden = false;
+  const ago = (t) => { const s = Math.max(0, Date.now() / 1000 - t); return s < 90 ? `${Math.round(s)} s ago` : s < 5400 ? `${Math.round(s / 60)} min ago` : `${Math.round(s / 3600)} h ago`; };
+  let shown = live.brains[0], measured;
+  const same = (a, b) => a.name === b.name && a.time === b.time;
+  const measure = async () => {
+    const b = shown;
+    measured = b;
+    $("lab").innerHTML = `<tr><td>Measuring ${b.name}...</td></tr>`;
+    const L = await get("live/lab/" + b.name).then((r) => r.json());
+    if (same(b, shown)) showLab(L);
+  };
+  const show = async (b) => { shown = b; Object.assign(info, await fetchBrain(b.name)); showStages(); draw(); };
+  const draw = () => {
+    const pick = $("brain");
+    pick.replaceChildren(...live.brains.map((b) => new Option(`${b.name.replace(".json", "")}, ${ago(b.time)}`, b.name)));
+    pick.value = shown.name;
+    $("shown").textContent = `Generation ${info.generations.at(-1)}, saved ${ago(shown.time)}`;
+    $("log").textContent = live.log ? `${live.log.name}, ${ago(live.log.time)}\n${live.log.lines.join("\n")}` : "";
+  };
+  $("brain").onchange = () => { $("follow").checked = false; show(live.brains.find((b) => b.name === $("brain").value)); };
+  $("follow").onchange = () => $("follow").checked && show(live.brains[0]);
+  $("measure").onclick = measure;
+  draw(); measure();
+  setInterval(async () => {
+    live = await get("live/list").then((r) => r.json());
+    const want = $("follow").checked ? live.brains[0] : live.brains.find((b) => b.name === shown.name);
+    if (want && !same(want, shown)) await show(want);
+    else if (document.activeElement !== $("brain")) draw();
+  }, 5000);
+}

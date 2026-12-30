@@ -40,6 +40,11 @@ enum Cmd {
     Score { model: PathBuf },
     /// Compare a worm with published measurements of real ones
     Lab { model: PathBuf },
+    /// Open the page on this machine with every brain in runs/, newest first
+    Watch {
+        #[arg(long, default_value_t = 9302)]
+        port: u16,
+    },
     /// Write the web page's data: genomes over training, lab results, wiring
     Publish {
         model: PathBuf,
@@ -91,22 +96,18 @@ fn main() {
             let g = Genome::read(&a, &model);
             worm::lab::report(&a, g.generation, &g.genes).print();
         }
+        Cmd::Watch { port } => worm::watch::serve(port),
         Cmd::Publish { model, dir } => {
             let a = Anatomy::load();
             let g = Genome::read(&a, &model);
             std::fs::create_dir_all(&dir).unwrap();
-            let mut stages = vec![(0, a.start.clone())];
-            stages.extend(g.history.iter().filter(|h| h.0 > 0 && h.0 < g.generation).cloned());
-            stages.push((g.generation, g.genes.clone()));
-            let bytes: Vec<u8> = stages.iter().flat_map(|s| &s.1).flat_map(|v| v.to_le_bytes()).collect();
+            let (gens, bytes) = worm::watch::stages(&a, &g);
             std::fs::write(dir.join("worm.bin"), bytes).unwrap();
-            let gens: Vec<usize> = stages.iter().map(|s| s.0).collect();
             let report = worm::lab::report(&a, g.generation, &g.genes);
-            let info = serde_json::json!({ "generations": gens, "lab": report, "muscles": a.muscles,
-                "chemicals": worm::brain::CHEMICALS });
+            let info = serde_json::json!({ "generations": gens, "lab": report, "chemicals": worm::brain::CHEMICALS });
             std::fs::write(dir.join("worm.json"), info.to_string()).unwrap();
             std::fs::copy("data/brain.json", dir.join("brain.json")).unwrap();
-            println!("{} stages, generation {}", stages.len(), g.generation);
+            println!("{} stages, generation {}", gens.len(), g.generation);
         }
         Cmd::V1 { cmd } => first_worm(cmd),
     }

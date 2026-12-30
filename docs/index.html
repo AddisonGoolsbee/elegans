@@ -14,6 +14,14 @@
   <p>A 1 mm worm with 302 neurons, simulated. The wiring is the real worm's. The connection strengths evolved.</p>
 </header>
 
+<section id="live" hidden>
+  <label>Brain <select id="brain"></select></label>
+  <label><input type="checkbox" id="follow" checked> Always show the newest</label>
+  <button id="measure">Measure this one</button>
+  <span id="shown"></span>
+  <pre id="log"></pre>
+</section>
+
 <section id="stage" aria-label="Dish">
   <canvas id="dish" tabindex="0" role="img" aria-label="Top view of a worm crawling on agar"></canvas>
   <div id="readout" aria-live="off"></div>
@@ -30,6 +38,8 @@
   <fieldset><legend>Do to the worm</legend>
     <button id="head">Touch head</button>
     <button id="tail">Touch tail</button>
+    <button id="forward" aria-pressed="false">Switch on forward cells</button>
+    <button id="backward" aria-pressed="false">Switch on backward cells</button>
     <button id="flood" aria-pressed="false">Add water</button>
     <button id="heat" aria-pressed="false">Warm one side</button>
   </fieldset>

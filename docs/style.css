@@ -19,6 +19,9 @@ h2 { font: 500 26px/1.2 Georgia, "Times New Roman", serif; margin: 0 0 4px; }
 h3 { font-size: 16px; margin: 0 0 4px; }
 p { margin: 0; max-width: 68ch; }
 main p { color: var(--dim); }
+#live:not([hidden]) { display: flex; flex-wrap: wrap; gap: 8px 20px; align-items: center; max-width: 1160px; margin: 0 auto; padding: 0 20px 14px; }
+#live select { font: inherit; font-weight: 600; min-height: 40px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--ink); max-width: 100%; }
+#log { flex-basis: 100%; margin: 0; overflow-x: auto; font-size: 13px; color: var(--dim); }
 #stage { position: relative; }
 #dish { display: block; width: 100%; height: clamp(340px, 58vh, 640px); cursor: crosshair; touch-action: manipulation; }
 #readout, #scale { position: absolute; bottom: 14px; font-variant-numeric: tabular-nums; color: #2b2d28; background: #f3f3eecc; padding: 4px 10px; border-radius: 6px; pointer-events: none; }

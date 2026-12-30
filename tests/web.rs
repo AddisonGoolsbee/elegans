@@ -10,6 +10,7 @@ fn page_calls_work() {
     stage_heat(s, 0.4);
     stage_flood(s, 1);
     stage_alive(s, 0, 0);
+    stage_drive(s, 5, 6.0);
     stage_step(s, 300);
     let out = unsafe { std::slice::from_raw_parts(stage_look(s), OUT) };
     assert!(out.iter().all(|x| x.is_finite()));

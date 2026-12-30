@@ -91,7 +91,7 @@ fn score(r: &Run) -> f64 {
     let want = [0.08, 0.92, 0.08];
     let mut s = 0.0;
     for p in 0..3 {
-        s -= 0.7 * ((r.back_cells[p] - want[p]).abs() + (r.fore_cells[p] - 1.0 + want[p]).abs());
+        s -= if p == 1 { 2.0 } else { 1.0 } * ((r.back_cells[p] - want[p]).abs() + (r.fore_cells[p] - 1.0 + want[p]).abs());
         let way = if p == 1 { -1.0 } else { 1.0 };
         s += 1.5 * (way * r.speed[p] / 0.2).clamp(-1.0, 1.0) + (2.0 * way * r.wave[p]).clamp(-1.0, 1.0);
     }
@@ -156,6 +156,17 @@ fn main() {
     let resume = std::env::args().nth(3).is_some();
     if resume {
         knobs.iter_mut().for_each(|k| k.2 = base.genes[k.1[0]] as f64);
+        // RIM follows AVA and silences AVB, by synapse and by tyramine (Pirri et al. 2009).
+        for (name, v) in [
+            ("AVA=RIM", 2.5), ("RIM>AVB", -5.0), ("AVM>AVB", -5.0), ("AVM>PVC", -5.0), ("ALM>PVC", -4.0),
+            ("bias RIM", -2.0), ("hold RIM", 2.0), ("tau RIM", 0.0), ("fatigue RIM", 0.0), ("bias AVB", 5.0), ("AVA=PVC", -3.0),
+        ] {
+            let k = knobs.iter_mut().find(|k| k.0 == name).unwrap_or_else(|| panic!("no knob {name}"));
+            k.2 = v;
+            k.3 = k.3.max(1.5);
+        }
+        let first = a.amine_genes("tyramine")[0];
+        knobs.iter_mut().filter(|k| k.1 == [first]).for_each(|k| k.2 = 2.5);
     }
     println!("{} knobs", knobs.len());
     let build = |v: &[f64]| {

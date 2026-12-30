@@ -11,5 +11,7 @@ pub mod lanes;
 pub mod life;
 pub mod rng;
 pub mod v1;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod watch;
 pub mod web;
 pub mod worm;

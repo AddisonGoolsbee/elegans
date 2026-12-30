@@ -77,9 +77,11 @@ pub extern "C" fn stage_think(s: &mut Stage) {
 pub extern "C" fn stage_reset(s: &mut Stage, seed: u32) {
     let alive = s.worm.mind.alive;
     let hunger = s.worm.hunger;
+    let inject = std::mem::take(&mut s.worm.mind.inject);
     s.worm = Worm::new([0.0], [0.0], [0.5], &s.dish, seed);
     s.worm.mind.alive = alive;
     s.worm.hunger = hunger;
+    s.worm.mind.inject = inject;
 }
 
 /// Kinds: 0 food, 1 salt, 2 repellent. The oldest patch goes when there are too many.
@@ -127,6 +129,16 @@ pub extern "C" fn stage_heat(s: &mut Stage, slope: f32) {
 #[unsafe(no_mangle)]
 pub extern "C" fn stage_alive(s: &mut Stage, neuron: u32, on: u32) {
     s.worm.mind.alive[neuron as usize] = on as f32;
+}
+
+/// Steady current into one neuron, 0 to stop.
+#[unsafe(no_mangle)]
+pub extern "C" fn stage_drive(s: &mut Stage, neuron: u32, current: f32) {
+    let list = &mut s.worm.mind.inject;
+    list.retain(|x| x.0 != neuron as usize);
+    if current != 0.0 {
+        list.push((neuron as usize, [current]));
+    }
 }
 
 #[unsafe(no_mangle)]
