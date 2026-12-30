@@ -20,7 +20,7 @@ SOURCES = {
     "amines.csv": TOOLBOX + "edgelist_MA.csv",
     "peptides.csv": TOOLBOX + "edgelist_NP.csv",
     "cells.csv": TOOLBOX + "all_cell_info.csv",
-    "signs.xlsx": "https://doi.org/10.1371/journal.pcbi.1007974.s005",
+    "signs.xlsx": "https://doi.org/10.1371/journal.pcbi.1007974.s003",
 }
 for name, url in SOURCES.items():
     if not (raw / name).exists():
@@ -44,10 +44,11 @@ current = None
 for r in rows[4:]:
     current = r[1] or current
     if r[2] and r[3]:
-        n = r[2].strip()
+        # DB1 and DB3 carry both of their published numbers here.
+        n = r[2].strip().split("/")[0]
         # The two ASE cells sense opposite things, so they are not interchangeable.
         group[n] = n if n in ("ASEL", "ASER") else current.strip()
-        transmitter[r[2].strip()] = (r[col] or "").strip()
+        transmitter[n] = (r[col] or "").strip()
 assert len(group) == 302, len(group)
 names = list(group)
 index = {n: i for i, n in enumerate(names)}
@@ -61,7 +62,7 @@ def main_transmitter(n):
 
 
 predicted = {
-    (unpad(r[0]), unpad(r[3])): r[6]
+    (unpad(r[0]), unpad(r[3])): r[16]
     for r in sheet("signs.xlsx", "5. Sign prediction")[2:]
     if r[0] and r[3] and r[5] == "chemical"
 }

@@ -5,7 +5,7 @@ use crate::body::learn::Pose;
 use crate::body::{LINK, LINKS, joint_stiffness};
 use crate::brain::learn::{Slopes, View, Want};
 use crate::brain::{Anatomy, MUSCLES, NEURONS, SENSES, Sense};
-use crate::lanes::{Noise, map};
+use crate::lanes::Noise;
 use crate::worm::HOME;
 
 struct Shot {
@@ -24,7 +24,6 @@ struct Shot {
     used_to: [Lanes; 3],
     oxygen_was: Lanes,
     hunger: Lanes,
-    food: Lanes,
     senses: [Lanes; SENSES],
     noise: Noise<LANES>,
 }
@@ -48,7 +47,6 @@ impl Shot {
             used_to: w.used_to,
             oxygen_was: w.oxygen_was,
             hunger: w.hunger,
-            food: w.food,
             senses: w.senses,
             noise: w.noise.clone(),
         }

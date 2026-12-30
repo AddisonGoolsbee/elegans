@@ -554,8 +554,9 @@ impl<const L: usize> Mind<L> {
         for i in 0..NEURONS {
             let level = self.level[i];
             self.fire[i] = map(|l| self.alive[i] * release(level[l]));
-            self.fire[SLOTS + i] = level;
+            self.fire[SLOTS + i] = map(|l| self.alive[i] * level[l]);
         }
+        let maimed = self.alive.contains(&0.0);
         let mut drive = [[0.0f32; L]; NEURONS];
         for &(s, i, w) in &b.sense {
             for l in 0..L {
@@ -587,7 +588,17 @@ impl<const L: usize> Mind<L> {
             let (mood, fire, was) = (self.mood[i], self.fire[i], self.fire[SLOTS + i]);
             let (tired, level) = (&mut self.tired[i], &mut self.level[i]);
             let (bias, hold, fatigue, rest) = (b.bias[i], b.hold[i], b.fatigue[i], b.rest[i]);
-            let (rate, decay, jitter) = (b.rate[i], b.decay[i], b.jitter[i]);
+            let (rate, mut decay, jitter) = (b.rate[i], b.decay[i], b.jitter[i]);
+            if maimed {
+                // A gap junction to a dead neuron carries nothing, so it must not leak either.
+                let lost: f32 = b.input[b.input_start[i] as usize..b.input_start[i + 1] as usize]
+                    .as_flattened()
+                    .iter()
+                    .filter(|e| e.0 as usize >= SLOTS && self.alive.get(e.0 as usize - SLOTS) == Some(&0.0))
+                    .map(|e| e.1)
+                    .sum();
+                decay = 1.0 / (1.0 / decay - rate * lost);
+            }
             for l in 0..L {
                 let x = v[l] + mood[l] + bias + hold * fire[l] - fatigue * (tired[l] - 0.5);
                 tired[l] += rest * (fire[l] - tired[l]);
