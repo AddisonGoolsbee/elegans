@@ -3,6 +3,7 @@ use crate::body::{AGAR, LINKS, WATER};
 use crate::brain::{Anatomy, Brain, DT, MUSCLES, NEURONS, POOLS, SENSES};
 use crate::dish::Dish;
 use crate::worm::{HOME, Worm};
+use std::rc::Rc;
 
 const PATCHES: usize = 6;
 /// Spread of a drop as it soaks in, mm^2/s. About that of table salt in water.
@@ -11,14 +12,16 @@ const SOAK: f32 = 1.5e-3;
 /// Seconds one worm needs to finish a square mm of thick lawn. A guess, about six hours.
 const LAWN_LASTS: f32 = 20_000.0;
 
+#[derive(Clone, Copy)]
 struct Drop {
     amount: f32,
     age: f32,
     sharp: f32,
 }
 
+#[derive(Clone)]
 pub struct Stage {
-    anatomy: Anatomy,
+    anatomy: Rc<Anatomy>,
     brain: Brain,
     genes: Vec<f32>,
     dish: Dish<1, PATCHES>,
@@ -45,7 +48,7 @@ pub extern "C" fn stage_new(seed: u32) -> *mut Stage {
     let worm = Worm::new([0.0], [0.0], [0.5], &dish, seed);
     let s = Stage {
         genes,
-        anatomy,
+        anatomy: Rc::new(anatomy),
         brain,
         dish,
         drops: [drops(), drops()],
@@ -55,6 +58,19 @@ pub extern "C" fn stage_new(seed: u32) -> *mut Stage {
         out: vec![0.0; OUT],
     };
     Box::into_raw(Box::new(s))
+}
+
+/// A second dish in exactly the same state, to see what would have happened otherwise.
+#[unsafe(no_mangle)]
+pub extern "C" fn stage_copy(s: &Stage) -> *mut Stage {
+    Box::into_raw(Box::new(s.clone()))
+}
+
+/// # Safety
+/// `s` must come from `stage_new` or `stage_copy` and not be used again.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn stage_free(s: *mut Stage) {
+    drop(unsafe { Box::from_raw(s) });
 }
 
 /// Where to write a genome before calling `stage_think`.

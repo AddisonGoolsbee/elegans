@@ -15,6 +15,7 @@ const REFILL: f32 = 600.0;
 /// Muscle work, nJ/s, that doubles how fast hunger grows. A guess: crawling takes about 3.
 const TIRING: f32 = 10.0;
 
+#[derive(Clone)]
 pub struct Worm<const L: usize> {
     pub body: Body<L>,
     pub mind: Mind<L>,

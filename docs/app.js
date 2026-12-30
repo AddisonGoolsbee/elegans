@@ -1,336 +1,263 @@
+const version = new URL(import.meta.url).search;
 const $ = (id) => document.getElementById(id);
+const get = (u) => fetch(u + (u.startsWith("live/") ? "" : version)).then((r) => (r.ok ? r : Promise.reject(new Error(`${u}: ${r.status}`))));
+const json = (u) => get(u).then((r) => r.json());
 const local = location.hostname === "localhost";
-const get = (u) => fetch(u).then((r) => (r.ok ? r : Promise.reject(new Error(`${u}: ${r.status}`))));
+window.onerror = (m) => { $("now").textContent = `This page broke: ${m}`; };
+window.onunhandledrejection = (e) => window.onerror(e.reason?.message ?? e.reason);
+
 async function fetchBrain(name) {
   const b = await get("live/brain/" + name).then((r) => r.arrayBuffer()), n = new Uint32Array(b, 0, 1)[0];
   return { generations: [...new Uint32Array(b, 4, n)], genes: b.slice(4 + 4 * n) };
 }
-let live = local && (await get("live/list").then((r) => r.json()));
-const [wasm, brain, info] = await Promise.all([
-  WebAssembly.instantiateStreaming(get("worm.wasm")),
-  get("data/brain.json").then((r) => r.json()),
+let live = local && (await json("live/list"));
+const [T, { brainView, girth }, { dishView }, wasm, brain, shape, info] = await Promise.all([
+  import("./lib/three.js" + version), import("./brain.js" + version), import("./dish.js" + version),
+  WebAssembly.instantiateStreaming(get("worm.wasm")), json("data/brain.json"), json("data/shape.json"),
   local
     ? fetchBrain(live.brains[0].name).then((b) => ({ ...b, chemicals: live.chemicals }))
-    : Promise.all([get("data/worm.json").then((r) => r.json()), get("data/worm.bin").then((r) => r.arrayBuffer())]).then(([i, genes]) => ({ ...i, genes })),
+    : Promise.all([json("data/worm.json"), get("data/worm.bin").then((r) => r.arrayBuffer())]).then(([i, genes]) => ({ ...i, genes })),
 ]);
-const W = wasm.instance.exports;
-const seed = () => (Math.random() * 2 ** 31) | 0;
-const stage = W.stage_new(seed());
-const nGenes = W.stage_gene_count(stage);
-const N = brain.neurons.length, M = brain.muscles.length, LINKS = 25;
-const SENSES = ["Salt rising", "Salt falling", "Food smell rising", "Food smell falling", "Food smell", "Repellent, head", "Repellent, tail", "Warming", "Oxygen", "Oxygen dropping", "Nose touch", "Head touch", "Tail touch", "Bacteria underfoot", "Swallowing", "Body stretch", "Gut clock", "Hunger", "Fullness"];
-const parts = [["base", 4], ["body", 2 * (LINKS + 1)], ["bend", LINKS - 1], ["fire", N], ["muscle", M], ["sense", SENSES.length], ["chem", info.chemicals.length], ["organ", 3]];
-const DT = 0.01;
 
+const W = wasm.instance.exports, stage = W.stage_new((Math.random() * 2 ** 31) | 0);
+const neurons = brain.neurons.map((n) => ({ ...n, name: n.name.replace(/\/\d/, "") }));
+const N = neurons.length, M = brain.muscles.length, LINKS = 25, SENSES = 19, DT = 0.01;
+const parts = [["base", 4], ["body", 2 * (LINKS + 1)], ["bend", LINKS - 1], ["fire", N], ["muscle", M], ["sense", SENSES], ["chem", info.chemicals.length], ["organ", 3]];
 function look() {
-  const at = W.stage_look(stage) / 4, all = new Float32Array(W.memory.buffer), o = {};
-  let i = at;
+  const o = {};
+  let i = W.stage_look(stage) / 4;
+  const all = new Float32Array(W.memory.buffer);
   for (const [k, n] of parts) { o[k] = all.subarray(i, i + n); i += n; }
   return o;
 }
-
-function think(stageIndex) {
-  new Float32Array(W.memory.buffer, W.stage_genes(stage), nGenes).set(new Float32Array(info.genes, stageIndex * nGenes * 4, nGenes));
+function think() {
+  tell(null);
+  const n = W.stage_gene_count(stage), at = (info.generations.length - 1) * n * 4;
+  if (info.genes.byteLength !== at + n * 4) throw new Error("the brain and the simulator are different versions");
+  new Float32Array(W.memory.buffer, W.stage_genes(stage), n).set(new Float32Array(info.genes, at, n));
   W.stage_think(stage);
-  $("genv").textContent = info.generations[stageIndex];
 }
 
-// Dish
-const dish = $("dish"), g = dish.getContext("2d");
-let w, h, zoom, cam = [0, 0], marks = [], trail = [], paused = false, speed = 1, flooded = false, heated = false;
-function size() {
-  const r = devicePixelRatio || 1;
-  w = dish.clientWidth; h = dish.clientHeight;
-  dish.width = w * r; dish.height = h * r;
-  g.setTransform(r, 0, 0, r, 0, 0);
-  zoom = Math.min(w / 5.5, h / 3.2);
-  $("scale").firstElementChild.style.width = zoom + "px";
-}
-const X = (x) => (x - cam[0]) * zoom + w / 2, Y = (y) => h / 2 - (y - cam[1]) * zoom;
-
-const grain = document.createElement("canvas");
-grain.width = grain.height = 256;
-{
-  const c = grain.getContext("2d"), im = c.createImageData(256, 256);
-  for (let i = 0; i < im.data.length; i += 4) { const v = 120 + 130 * Math.random(); im.data.set([v, v, v, 26], i); }
-  c.putImageData(im, 0, 0);
-}
-
-const girth = (s) => Math.sqrt(Math.min(1, (s + 0.02) * 9)) * Math.pow(Math.min(1, (1.02 - s) * 3.2), 0.8);
-
-function outline(pts, k) {
-  const a = [], b = [];
-  pts.forEach((p, i) => {
-    const q = pts[Math.min(i + 1, pts.length - 1)], o = pts[Math.max(i - 1, 0)];
-    const t = Math.atan2(o[1] - q[1], o[0] - q[0]), r = 0.04 * girth(i / (pts.length - 1)) * k * zoom;
-    a.push([p[0] - r * Math.sin(t), p[1] + r * Math.cos(t)]);
-    b.unshift([p[0] + r * Math.sin(t), p[1] - r * Math.cos(t)]);
-  });
-  const all = [...a, ...b], mid = (p, q) => [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2];
-  g.beginPath();
-  g.moveTo(...mid(all[0], all.at(-1)));
-  all.forEach((p, i) => g.quadraticCurveTo(...p, ...mid(p, all[(i + 1) % all.length])));
-  g.closePath();
+// What each neuron does
+const throat = /^(I\d|M\d|MC|MI|NSM)/;
+const sensing = /^(ASE|ASG|ASH|ASI|ASJ|ASK|ADF|ADL|AFD|AWA|AWB|AWC|AQR|PQR|URX|BAG|ALM|AVM|PLM|PVM|PVD|FLP|OLQ|OLL|IL1|IL2|CEP|ADE|PDE|PHA|PHB|PHC|URY|ALN|PLN)/;
+const drives = /^(DA|DB|DD|VA|VB|VC|VD|AS|SMD|SMB|RMD|RME|RMF|RMH|SAB|SIA|SIB|SAA|URA|RIV|PDA|PDB|HSN|DVB)$/;
+const kindOf = neurons.map((n) => (throat.test(n.name) ? 3 : sensing.test(n.class) ? 0 : drives.test(n.class) ? 2 : 1));
+const JOBS = [
+  [/^ASEL$/, "Tastes salt getting stronger."], [/^ASER$/, "Tastes salt getting weaker."], [/^AWA$/, "Smells food getting stronger."], [/^AWC$/, "Smells food fading."],
+  [/^(ASI|ASJ|ASK|ASG|ADF)$/, "Smells whether food is around."], [/^ASH$/, "Feels harmful chemicals and bumps to the nose."], [/^(ADL|AWB)$/, "Smells things to avoid."], [/^PH[AB]$/, "Tastes harmful chemicals at the tail."],
+  [/^AFD$/, "Feels warmth."], [/^(URX|AQR|PQR)$/, "Senses oxygen."], [/^BAG$/, "Senses oxygen dropping."], [/^(FLP|OLQ|IL1)$/, "Feels the nose touch something."],
+  [/^(ALM|AVM)$/, "Feels a touch on the front half."], [/^PLM$/, "Feels a touch on the back half."], [/^(CEP|ADE|PDE)$/, "Feels bacteria underfoot. Releases dopamine."], [/^PVD$/, "Feels the body stretch."],
+  [/^AV[ADE]$/, "In real worms, makes it back up."], [/^AVB$/, "In real worms, drives crawling forward."], [/^PVC$/, "In real worms, helps start crawling forward."], [/^DVA$/, "Feels the body stretch."],
+  [/^RIC$/, "Signals hunger."], [/^NSM$/, "Senses food being swallowed. Releases serotonin."], [/^CAN$/, "Has no synapses at all, but real worms die without it."], [/^HSN$/, "Tells the vulva to lay eggs."], [/^MC$/, "Paces the throat's pumping."], [/^DVB$/, "Tells the gut to empty."],
+];
+const pulls = neurons.map(() => ({ D: 0, V: 0 }));
+for (const [a, m, n] of brain.neuromuscular) pulls[a][brain.muscles[m][0]] += n;
+function job(i) {
+  const n = neurons[i], known = JOBS.find((j) => j[0].test(n.class));
+  if (known) return known[1];
+  const { D, V } = pulls[i], where = D > 3 * V ? "back" : V > 3 * D ? "belly" : "back and belly";
+  if (kindOf[i] === 2 && D + V) return `${n.transmitter === "GABA" ? "Relaxes" : "Tightens"} muscles on the ${where} side.`;
+  return ["A sensory neuron.", "Passes signals between other neurons.", "A motor neuron.", "Helps run the throat."][kindOf[i]];
 }
 
-function glow(x, y, r, color) {
-  const q = g.createRadialGradient(X(x), Y(y), 0, X(x), Y(y), r * zoom);
-  q.addColorStop(0, color + "90"); q.addColorStop(0.5, color + "38"); q.addColorStop(1, color + "00");
-  g.fillStyle = q;
-  g.fillRect(X(x) - r * zoom, Y(y) - r * zoom, 2 * r * zoom, 2 * r * zoom);
+const inputs = neurons.map(() => new Map()), outputs = neurons.map(() => new Map());
+const join = (map, k, n) => map.set(k, (map.get(k) ?? 0) + n);
+for (const [a, b, n] of brain.chemical) { join(outputs[a], b, n); join(inputs[b], a, n); }
+for (const [a, b, n] of brain.gap) { join(outputs[a], b, n); join(outputs[b], a, n); join(inputs[a], b, n); join(inputs[b], a, n); }
+
+// Left and right twins act together.
+const index = new Map(neurons.map((n, i) => [n.name, i]));
+function twins(i) {
+  const m = neurons[i].name.match(/^(.+)([LR])$/), other = m && index.get(m[1] + (m[2] === "L" ? "R" : "L"));
+  return other === undefined || other === null || neurons[other].class !== neurons[i].class ? { name: neurons[i].name, list: [i] } : { name: m[1], list: [i, other] };
 }
 
-function drawDish(o) {
-  g.fillStyle = flooded ? "#c9d8dc" : "#d9dad2";
-  g.fillRect(0, 0, w, h);
-  if (heated) {
-    const q = g.createLinearGradient(0, 0, w, 0);
-    q.addColorStop(0, "#e0703000"); q.addColorStop(1, "#e0703060");
-    g.fillStyle = q; g.fillRect(0, 0, w, h);
-  }
-  g.save();
-  const s = zoom / 180, step = 256 * s, ox = ((-cam[0] * zoom) % step + step) % step, oy = ((cam[1] * zoom) % step + step) % step;
-  g.translate(ox - step, oy - step); g.scale(s, s);
-  g.fillStyle = g.createPattern(grain, "repeat"); g.fillRect(0, 0, w / s + 512, h / s + 512);
-  g.restore();
-  g.strokeStyle = "#8d9086"; g.lineWidth = 0.6 * zoom;
-  g.beginPath(); g.arc(X(0), Y(0), 26.3 * zoom, 0, 7); g.stroke();
-  for (const m of marks) {
-    if (m.kind === 0) {
-      g.fillStyle = "#b9b28399"; g.beginPath(); g.arc(X(m.x), Y(m.y), 1.2 * zoom, 0, 7); g.fill();
-      g.strokeStyle = "#a39b66"; g.lineWidth = 2; g.stroke();
-    } else glow(m.x, m.y, m.kind === 1 ? 5 : 1.8, m.kind === 1 ? "#2a78d6" : "#a02c5a");
-    g.fillStyle = "#2b2d28"; g.font = "600 14px system-ui"; g.textAlign = "center";
-    g.fillText(["Food", "Salt", "Repellent"][m.kind], X(m.x), Y(m.y) + 5);
-  }
-  if (trail.length > 1 && !flooded) {
-    g.strokeStyle = "#b4b6ab"; g.lineWidth = 0.035 * zoom; g.lineJoin = "round";
-    g.beginPath(); trail.forEach((p, i) => (i ? g.lineTo(X(p[0]), Y(p[1])) : g.moveTo(X(p[0]), Y(p[1])))); g.stroke();
-  }
-  const pts = [];
-  for (let i = 0; i <= LINKS; i++) pts.push([X(o.body[2 * i]), Y(o.body[2 * i + 1])]);
-  g.save(); g.translate(2, 4); outline(pts, 1); g.fillStyle = "#3d403640"; g.fill(); g.restore();
-  outline(pts, 1); g.fillStyle = "#f4f1e4"; g.fill(); g.strokeStyle = "#5d5a4b"; g.lineWidth = 1.2; g.stroke();
-  const line = (a, b, width, color) => { g.strokeStyle = color; g.lineWidth = width * zoom; g.lineCap = "round"; g.beginPath(); pts.slice(a, b).forEach((p, i) => (i ? g.lineTo(...p) : g.moveTo(...p))); g.stroke(); };
-  line(5, 23, 0.034, "#8f866399");
-  line(1, 5, 0.016, "#6f6a5599");
-  const beat = 1 + 0.25 * Math.sin(o.base[0] * 6.28 * 5 * o.organ[0]) * o.organ[0];
-  g.fillStyle = "#6f6a55"; for (const [i, r] of [[3, 0.013], [5, 0.015]]) { g.beginPath(); g.arc(...pts[i], r * zoom * beat, 0, 7); g.fill(); }
-  const near = marks.length && marks.at(-1);
-  if (near) {
-    const x = X(near.x), y = Y(near.y);
-    if (x < 0 || y < 0 || x > w || y > h) {
-      const t = Math.atan2(y - h / 2, x - w / 2), k = Math.min((w / 2 - 26) / Math.abs(Math.cos(t)), (h / 2 - 26) / Math.abs(Math.sin(t)));
-      g.save(); g.translate(w / 2 + k * Math.cos(t), h / 2 + k * Math.sin(t)); g.rotate(t);
-      g.fillStyle = "#2b2d28"; g.beginPath(); g.moveTo(12, 0); g.lineTo(-8, -9); g.lineTo(-8, 9); g.fill(); g.restore();
-    }
-  }
-  const v = smooth, way = v > 0.05 ? "forward" : v < -0.05 ? "backward" : "still";
-  $("readout").textContent = `${Math.floor(o.base[0] / 60)}:${String(Math.floor(o.base[0] % 60)).padStart(2, "0")}  ${way} ${Math.abs(v).toFixed(2)} mm/s`;
-}
+// Dish and brain
+const dish = dishView($("dish"), girth), view = brainView(T, $("brain"), $("labels"), neurons, kindOf, shape, [...brain.chemical, ...brain.gap]);
+const marks = [], dead = new Set(), firing = new Set();
+let picked = new Set(), hover = -1, speed = 1, paused = false, pace = 0, told = null, clock = 0;
+const WATCH = 4;
+const felt = new Float32Array(SENSES);
 
-dish.onclick = (e) => {
-  const r = dish.getBoundingClientRect();
-  place(+document.querySelector("[name=tool]:checked").value, (e.clientX - r.left - w / 2) / zoom + cam[0], (h / 2 - e.clientY + r.top) / zoom + cam[1]);
-};
-function place(kind, x, y) {
+function drop(kind, x, y) {
   W.stage_place(stage, kind, x, y);
   marks.push({ kind, x, y });
   const same = marks.filter((m) => m.kind === kind);
   if (same.length > 6) marks.splice(marks.indexOf(same[0]), 1);
 }
-const toggle = (id, fn) => ($(id).onclick = () => { const on = $(id).getAttribute("aria-pressed") !== "true"; $(id).setAttribute("aria-pressed", on); fn(on); });
-$("clear").onclick = () => { W.stage_clear(stage); marks = []; };
-$("head").onclick = () => W.stage_poke(stage, 0);
-$("tail").onclick = () => W.stage_poke(stage, 1);
-toggle("flood", (on) => { flooded = on; W.stage_flood(stage, on ? 1 : 0); });
-toggle("heat", (on) => { heated = on; W.stage_heat(stage, on ? 0.4 : 0); });
-toggle("pause", (on) => (paused = on));
-document.querySelectorAll("[name=speed]").forEach((e) => (e.onchange = () => (speed = +e.value)));
+// A twin that nobody touched shows what the touch really changed.
+function tell(what) {
+  if (told?.twin) W.stage_free(told.twin);
+  told = what && { what, twin: W.stage_copy(stage), at: clock, went: 0, would: 0 };
+}
+function touch(part, at) {
+  const { body } = look(), k = part ? 38 : 8;
+  dish.touched(...(at ?? [body[k], body[k + 1]]));
+  tell(part ? "You poked its tail." : "You poked its head.");
+  W.stage_poke(stage, part);
+}
+function reach(x, y) {
+  const { body } = look();
+  let best = 0.12, part = -1;
+  for (let i = 0; i <= LINKS; i++) { const d = Math.hypot(body[2 * i] - x, body[2 * i + 1] - y); if (d < best) { best = d; part = i < LINKS / 2 ? 0 : 1; } }
+  return part;
+}
+$("dish").onclick = (e) => {
+  const p = dish.where(e), part = reach(...p);
+  part < 0 ? drop(+document.querySelector("[name=tool]:checked").value, ...p) : touch(part, p);
+};
+$("dish").onpointermove = (e) => $("dish").classList.toggle("near", reach(...dish.where(e)) >= 0);
+$("clear").onclick = () => { W.stage_clear(stage); marks.length = 0; };
+$("head").onclick = () => touch(0);
+$("tail").onclick = () => touch(1);
+const pause = (on) => { paused = on; $("pause").setAttribute("aria-pressed", on); $("pause").textContent = on ? "Play" : "Pause"; };
+$("pause").onclick = () => pause(!paused);
+$("speed").onclick = () => { speed = { 1: 5, 5: 25, 25: 1 }[speed]; $("speed").textContent = speed + "x"; };
+document.querySelectorAll("[name=view]").forEach((e) => (e.onchange = () => view.show(e.value)));
 
-// Neurons
-const throat = /^(I\d|M\d|MC|MI|NSM)/;
-const motor = new Set(brain.neuromuscular.map((e) => brain.neurons[e[0]].class));
-const sensing = /^(ASE|ASG|ASH|ASI|ASJ|ASK|ADF|ADL|AFD|AWA|AWB|AWC|AQR|PQR|URX|BAG|ALM|AVM|PLM|PVM|PVD|FLP|OLQ|OLL|IL1|IL2|CEP|ADE|PDE|PHA|PHB|PHC|URY|ALN|PLN)/;
-const drives = /^(DA|DB|DD|VA|VB|VC|VD|AS|SMD|SMB|RMD|RME|RMF|RMH|SAB|SIA|SIB|SAA|URA|RIV|PDA|PDB|HSN|DVB)$/;
-const kind = (n) => (throat.test(n.name) ? 3 : sensing.test(n.class) ? 0 : drives.test(n.class) ? 2 : 1);
-const titles = ["Sensory neurons", "Interneurons", "Motor neurons", "Throat neurons"];
-const inputs = brain.neurons.map(() => []), outputs = brain.neurons.map(() => []);
-for (const [a, b, n] of brain.chemical) { outputs[a].push([b, n]); inputs[b].push([a, n]); }
-for (const [a, b, n] of brain.gap) { outputs[a].push([b, n]); outputs[b].push([a, n]); }
-const dead = new Set(), cells = [];
-titles.forEach((t, k) => {
-  const box = document.createElement("div"), title = document.createElement("b"), list = document.createElement("div");
-  box.className = "group";
-  brain.neurons.forEach((n, i) => {
-    if (kind(n) !== k) return;
-    const c = document.createElement("button");
-    c.className = "cell"; c.textContent = n.name;
-    c.onclick = () => silence([i], !dead.has(i));
-    c.onpointerenter = c.onfocus = () => tell(i);
-    c.onpointerleave = c.onblur = () => tell(-1);
-    list.append(c); cells[i] = c;
-  });
-  title.textContent = `${t}, ${list.childElementCount}`;
-  box.append(title, list); $("cells").append(box);
-});
-function tell(i) {
-  cells.forEach((c) => c.classList.remove("to", "from"));
+function choose(i) {
+  $("card").hidden = i < 0;
+  picked = new Set(i < 0 ? [] : twins(i).list);
   if (i < 0) return;
-  const n = brain.neurons[i], top = (v) => [...v].sort((a, b) => b[1] - a[1]).slice(0, 6).map((e) => brain.neurons[e[0]].name).join(", ") || "none";
-  inputs[i].forEach((e) => cells[e[0]].classList.add("from"));
-  outputs[i].forEach((e) => cells[e[0]].classList.add("to"));
-  const signal = { ACh: "acetylcholine", Glu: "glutamate", GABA: "GABA, calms its targets", other: "other signals" }[n.transmitter];
-  $("about").textContent = `${n.name}: ${signal}. Hears most from ${top(inputs[i])} (blue). Talks most to ${top(outputs[i])} (red).${motor.has(n.class) ? " Drives body muscles." : ""}`;
-}
-function silence(list, off) {
-  for (const i of list) {
-    off ? dead.add(i) : dead.delete(i);
-    W.stage_alive(stage, i, off ? 0 : 1);
-    cells[i].classList.toggle("dead", off); cells[i].setAttribute("aria-pressed", off);
+  const { name, list } = twins(i);
+  $("card").className = `k${kindOf[i]}`;
+  $("name").textContent = name + (list.length > 1 ? ", left and right" : "");
+  $("role").textContent = job(i);
+  for (const [id, maps] of [["from", inputs], ["to", outputs]]) {
+    const sum = new Map();
+    for (const k of list) for (const [j, n] of maps[k]) if (!list.includes(j)) { const t = twins(j); sum.set(t.name, { j, n: (sum.get(t.name)?.n ?? 0) + n }); }
+    const top = [...sum].sort((a, b) => b[1].n - a[1].n).slice(0, 5).map(([label, { j }]) => { const b = document.createElement("button"); b.textContent = label; b.onclick = () => choose(j); return b; });
+    $(id).replaceChildren(...(top.length ? top : [id === "to" && (pulls[i].D + pulls[i].V) ? "Muscles only" : "Nobody"]));
   }
+  $("fire").setAttribute("aria-pressed", firing.has(i));
+  $("mute").setAttribute("aria-pressed", dead.has(i));
 }
-const byClass = (cs) => brain.neurons.flatMap((n, i) => (cs.includes(n.class) ? [i] : []));
-for (const [label, cs] of [["Backing up (AVA)", ["AVA"]], ["Going forward (AVB)", ["AVB"]], ["Salt taste (ASE)", ["ASEL", "ASER"]], ["Smell (AWA, AWC)", ["AWA", "AWC"]], ["Gentle touch", ["ALM", "AVM", "PLM"]], ["Dopamine", ["CEP", "ADE", "PDE"]], ["Serotonin", ["NSM", "ADF", "HSN"]]]) {
-  const b = document.createElement("button"), list = byClass(cs);
-  b.textContent = "Silence " + label[0].toLowerCase() + label.slice(1);
-  b.setAttribute("aria-pressed", false);
-  b.onclick = () => { const off = b.getAttribute("aria-pressed") !== "true"; b.setAttribute("aria-pressed", off); silence(list, off); };
-  $("presets").append(b);
+function change(set, act, words) {
+  const list = [...picked], on = !set.has(list[0]);
+  tell(on && `You ${words} ${twins(list[0]).name}.`);
+  for (const i of list) { on ? set.add(i) : set.delete(i); act(i, on); }
+  choose(list[0]);
 }
+$("fire").onclick = () => change(firing, (i, on) => W.stage_drive(stage, i, on ? 6 : 0), "fired");
+$("mute").onclick = () => change(dead, (i, on) => W.stage_alive(stage, i, on ? 0 : 1), "silenced");
+$("close").onclick = () => choose(-1);
+let down = null;
+const spot = (e) => { const r = $("brain").getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+$("brain").addEventListener("pointerdown", (e) => { down = spot(e); });
+$("brain").addEventListener("pointerup", (e) => { const p = spot(e); if (down && Math.hypot(p[0] - down[0], p[1] - down[1]) < 5) choose(view.pick(...p, 26)); down = null; });
+$("brain").addEventListener("pointermove", (e) => { hover = e.buttons || e.pointerType === "touch" ? -1 : view.pick(...spot(e), 18); $("brain").classList.toggle("over", hover >= 0); });
+$("brain").addEventListener("pointerleave", () => (hover = -1));
+addEventListener("keydown", (e) => { if (e.key === "Escape") choose(-1); });
 
-const reverseCells = ["AVA", "AVD", "AVE"];
-let driven = 0;
-function drive(way) {
-  driven = driven === way ? 0 : way;
-  for (const i of byClass(["AVB"])) W.stage_drive(stage, i, 6 * driven);
-  for (const i of byClass(reverseCells)) W.stage_drive(stage, i, -6 * driven);
-  $("forward").setAttribute("aria-pressed", driven === 1);
-  $("backward").setAttribute("aria-pressed", driven === -1);
+// Words
+const NOTICE = [[0, "ASEL", "tastes more salt"], [1, "ASER", "tastes less salt"], [2, "AWAL", "smells more food"], [3, "AWCL", "smells less food"], [5, "ASHL", "smells repellent"], [10, "FLPL", "nose bumped something"], [11, "ALML", "feels a touch"], [12, "PLML", "feels a touch"], [13, "CEPDL", "feels food underfoot"]].map(([k, n, text]) => ({ k, i: index.get(n), text }));
+const SAY = { 0: "The taste of salt is getting stronger.", 1: "The taste of salt is fading.", 2: "The smell of food is getting stronger.", 3: "The smell of food is fading.", 5: "It smells repellent." };
+function words(o) {
+  const v = Math.abs(pace), doing = pace < -0.04 ? `Backing up at ${v.toFixed(2)} mm/s.` : v < 0.04 ? "Barely moving." : `Crawling at ${v.toFixed(2)} mm/s.`;
+  if (told) {
+    if (told.twin) return told.what;
+    if (clock - told.at < WATCH + Math.max(5, 3 * speed)) {
+      const { went, would } = told, more = (went - would) / Math.abs(would);
+      return `${told.what} ${went < -0.02 && would > 0 ? "That made it back up." : Math.abs(went - would) < 0.01 || Math.abs(more) < 0.05 ? "It didn't care." : `That ${more < 0 ? "slowed it" : "sped it up"} by ${Math.round(100 * Math.min(1, Math.abs(more)))}%.`}`;
+    }
+    told = null;
+  }
+  if (felt[13] > 0.3) return `${o.organ[0] > 0.2 ? "Eating." : "On food, not eating."} ${doing}`;
+  const k = [2, 3, 0, 1, 5].reduce((a, b) => (felt[b] > felt[a] ? b : a));
+  const gone = (k === 1 && !marks.some((m) => m.kind === 1)) || (k === 3 && !marks.some((m) => m.kind === 0));
+  if (gone && felt[k] > 0.12) return `${doing} It notices the ${k === 1 ? "salt" : "food"} is gone.`;
+  return `${doing} ${felt[k] > 0.12 ? SAY[k] : "Nothing to smell or taste here."}`;
 }
-$("forward").onclick = () => drive(1);
-$("backward").onclick = () => drive(-1);
-
-// Bars
-const bars = (id, names) => names.map((n) => { const d = document.createElement("div"), i = document.createElement("i"); d.append(n, i); $(id).append(d); return i; });
-const senseBars = bars("senses", SENSES.slice(0, 16)), chemBars = bars("chem", info.chemicals.map((c) => (/\d/.test(c) ? c.toUpperCase() : c[0].toUpperCase() + c.slice(1))));
-$("hunger").oninput = () => W.stage_hunger(stage, +$("hunger").value);
-
-// Body wave
-const wave = $("wave"), wc = wave.getContext("2d"), COLS = 400, col = 20 / COLS;
-wave.width = COLS; wave.height = LINKS - 1;
-const css = (v) => { wave.style.color = `var(${v})`; const c = document.createElement("canvas").getContext("2d", { willReadFrequently: true }); c.fillStyle = getComputedStyle(wave).color; c.fillRect(0, 0, 1, 1); return [...c.getImageData(0, 0, 1, 1).data]; };
-let poles;
-const repaint = () => (poles = ["--cold", "--mid", "--hot"].map(css));
-repaint(); matchMedia("(prefers-color-scheme: dark)").addEventListener("change", repaint);
-let waveAt = 0;
-function waveColumn(bend) {
-  wc.drawImage(wave, -1, 0);
-  const im = wc.createImageData(1, LINKS - 1);
-  bend.forEach((c, i) => {
-    const v = Math.max(-1, Math.min(1, c / 9)), p = v < 0 ? poles[0] : poles[2], a = Math.abs(v);
-    im.data.set([0, 1, 2].map((k) => poles[1][k] + (p[k] - poles[1][k]) * a).concat(255), 4 * i);
-  });
-  wc.putImageData(im, COLS - 1, 0);
-}
-
-// Lab
-function showLab(L) {
-  const pc = (v) => (v > 0 ? "+" : "") + Math.round(100 * v) + "%", rows = [];
-  const add = (what, sim, real, test) => rows.push(`<tr><td>${what}</td><td>${sim}</td><td>${real}</td><td>${test ? "<b>test</b>" : "trained"}</td></tr>`);
-  add("Strides per second, on agar", L.normal.hz.toFixed(2), "0.26 to 0.36");
-  add("Forward speed, mm/s", L.normal.forward.toFixed(2), "0.17 to 0.24");
-  add("Time spent backing up", Math.round(100 * L.normal.reverse_share) + "%", "16%");
-  add("Backing speed, mm/s", Math.abs(L.normal.reverse).toFixed(2), "0.24 to 0.33", 1);
-  add("Strides per second, swimming in water", L.water.hz.toFixed(2), "about 2", 1);
-  add("Muscle fires ahead of the bend by", Math.round(L.normal.lead) + "°", "about 45°", 1);
-  for (const a of L.ablations) add(`${a.class} destroyed: forward speed`, pc(a.simulated[1]), pc(a.real[1]), 1);
-  for (const a of L.ablations) add(`${a.class} destroyed: backing speed`, L.normal.reverse_share > 0.01 ? pc(a.simulated[2]) : "doesn't back up yet", pc(a.real[2]), 1);
-  for (const u of L.senses) add(u.skill + ", score out of 1", `${u.with.toFixed(2)}, or ${u.without.toFixed(2)} with that sense cut`, "clearly better with it");
-  const s = L.slowing.map((x) => [x.full, x.starved].map((v) => pc(v - 1)));
-  add("Speed change on food, well fed", s[0][0], "slows");
-  add("Speed change on food, starved", s[0][1], "slows much more");
-  add("Same, well fed, dopamine cells destroyed", s[1][0], "stops slowing", 1);
-  add("Same, starved, serotonin cells destroyed", s[2][1], "loses the extra slowing", 1);
-  $("lab").innerHTML = `<tr><th>Measurement</th><th>Simulated</th><th>Real worm</th><th></th></tr>${rows.join("")}`;
-}
-
-if (!local) showLab(info.lab);
 
 // Run
-function showStages() {
-  const last = info.generations.length - 1;
-  $("gen").max = last; $("gen").value = last;
-  think(last);
-}
-$("gen").oninput = () => think(+$("gen").value);
-showStages();
+think();
 W.stage_hunger(stage, 0.5);
-new ResizeObserver(size).observe(dish);
-size();
-let smooth = 0, was = 0, owed = 0, tick = 0;
+let was = 0, owed = 0, walked = 0, spoke = -1;
 function advance(steps) {
   let o;
   while (steps > 0) {
-    const n = Math.min(5, steps);
-    W.stage_step(stage, n); steps -= n; waveAt += n * DT;
+    const n = Math.min(5, steps), t = n * DT;
+    W.stage_step(stage, n); steps -= n; clock += t; walked += t;
     o = look();
-    smooth += (n * DT / 0.5) * (o.base[1] - smooth);
-    if (waveAt >= col) { waveAt -= col; waveColumn(o.bend); trail.push([o.body[50], o.body[51]]); if (trail.length > 1200) trail.shift(); }
+    pace += (t / 0.8) * (o.base[1] - pace);
+    for (let i = 0; i < SENSES; i++) felt[i] += (t / 1.5) * (Math.max(0, o.sense[i]) - felt[i]);
+    if (told?.twin) {
+      told.went += o.base[1] * t;
+      W.stage_step(told.twin, n);
+      told.would += new Float32Array(W.memory.buffer, W.stage_look(told.twin), 2)[1] * t;
+      if (clock - told.at >= WATCH) { told.went /= WATCH; told.would /= WATCH; W.stage_free(told.twin); told.twin = 0; }
+    }
+    if (walked > 0.05) { walked = 0; dish.walked(o.body[50], o.body[51]); }
   }
-  return o;
 }
 advance(2000);
-place(0, look().body[0] + 1.9, look().body[1] + 0.9);
-{ const o = look(); cam = [o.body[24], o.body[25]]; }
+{
+  const { body } = look(), t = Math.atan2(body[1] - body[25], body[0] - body[24]) + 0.9;
+  drop(0, body[0] + 2.2 * Math.cos(t), body[1] + 2.2 * Math.sin(t));
+}
 function frame(t) {
-  const d = Math.min((t - was) / 1000, 0.1); was = t;
-  if (!paused) { owed += d * speed; const n = Math.floor(owed / DT); owed -= n * DT; if (n) advance(n); }
-  const o = look(), k = Math.min(1, d * 1.5 * Math.sqrt(speed));
-  cam[0] += (o.body[24] - cam[0]) * k; cam[1] += (o.body[25] - cam[1]) * k;
-  drawDish(o);
-  if (tick++ % 4 === 0) {
-    for (let i = 0; i < N; i++) { const a = dead.has(i) ? 0 : o.fire[i]; cells[i].style.setProperty("--a", a.toFixed(2)); cells[i].classList.toggle("lit", a > 0.5); }
-    senseBars.forEach((b, i) => (b.style.transform = `scaleX(${Math.max(0.004, Math.min(1, Math.abs(o.sense[i]))).toFixed(3)})`));
-    chemBars.forEach((b, i) => (b.style.transform = `scaleX(${Math.max(0.004, Math.min(1, o.chem[i])).toFixed(3)})`));
-    if (document.activeElement !== $("hunger")) $("hunger").value = o.base[2];
-    $("hungerv").textContent = Math.round(100 * o.base[2]) + "%";
-  }
+  const dt = Math.min((t - was) / 1000, 0.1);
+  was = t;
+  if (!paused) { owed += dt * speed; const n = Math.floor(owed / DT); owed -= n * DT; advance(n); }
+  const o = look();
+  dish.draw({ body: o.body, marks, dt, speed });
+  const tags = NOTICE.filter((n) => felt[n.k] > 0.15 && !dead.has(n.i)).sort((a, b) => felt[b.k] - felt[a.k]).slice(0, 3).map((n) => ({ i: n.i, html: `${twins(n.i).name} <b>${n.text}</b>` }));
+  for (const i of new Set([hover, ...picked])) if (i >= 0) { const k = tags.findIndex((g) => g.i === i); if (k >= 0) tags.splice(k, 1); tags.unshift({ i, html: i === hover ? `${neurons[i].name} <b>${job(i)}</b>` : neurons[i].name }); }
+  view.draw({ body: o.body, fire: o.fire, muscle: o.muscle, throat: o.organ[0], dead, picked, tags, dt, time: t / 1000 });
+  if (Math.abs(t - spoke) > 400) { spoke = t; const s = words(o); if ($("now").textContent !== s) $("now").textContent = s; }
   requestAnimationFrame(frame);
 }
-drawDish(look());
-if (matchMedia("(prefers-reduced-motion: reduce)").matches) $("pause").click();
+if (matchMedia("(prefers-reduced-motion: reduce)").matches) pause(true);
 requestAnimationFrame(frame);
+
+// How real is it
+$("open").onclick = () => $("about").showModal();
+$("about").onclick = (e) => { if (e.target === $("about")) $("about").close(); };
+function showLab(L) {
+  const rows = [], share = (v) => `${Math.round(100 * v)}%`, pc = (v) => (v > 0 ? "+" : "") + share(v);
+  const add = (what, sim, real, ok) => rows.push(`<tr><td>${what}</td><td class="${ok ? "" : "off"}">${sim}</td><td>${real}</td></tr>`);
+  const n = L.normal, skill = (name) => { const s = L.senses.find((s) => s.skill === name), ok = s.with > 0.3 && s.with > 3 * Math.max(0, s.without); return [ok ? "yes" : "no", "yes", ok]; };
+  const inside = (v, a, b) => Math.round(v * 100) / 100 >= a && Math.round(v * 100) / 100 <= b;
+  add("Finds food by smell", ...skill("Finding food"));
+  add("Finds salt by taste", ...skill("Finding salt"));
+  add("Crawling speed, mm/s", n.forward.toFixed(2), "0.17 to 0.24", inside(n.forward, 0.17, 0.24));
+  add("Strides per second", n.hz.toFixed(2), "0.26 to 0.36", inside(n.hz, 0.26, 0.36));
+  add("Strides per second in water", L.water.hz.toFixed(1), "about 2", L.water.hz > 1.5);
+  add("Time spent backing up", share(n.reverse_share), "16%", inside(n.reverse_share, 0.1, 0.22));
+  for (const a of L.ablations) add(`Speed after killing ${a.class}`, pc(a.simulated[1]), pc(a.real[1]), Math.abs(a.simulated[1] - a.real[1]) < 0.1);
+  $("lab").innerHTML = `<tr><th></th><th>This worm</th><th>Real worm</th></tr>${rows.join("")}`;
+}
+if (!local) showLab(info.lab);
 
 // Brains still in training, only on the machine that trains them
 if (local) {
   $("live").hidden = false;
   const ago = (t) => { const s = Math.max(0, Date.now() / 1000 - t); return s < 90 ? `${Math.round(s)} s ago` : s < 5400 ? `${Math.round(s / 60)} min ago` : `${Math.round(s / 3600)} h ago`; };
-  let shown = live.brains[0], measured;
   const same = (a, b) => a.name === b.name && a.time === b.time;
+  let shown = live.brains[0];
   const measure = async () => {
     const b = shown;
-    measured = b;
     $("lab").innerHTML = `<tr><td>Measuring ${b.name}...</td></tr>`;
-    const L = await get("live/lab/" + b.name).then((r) => r.json());
+    const L = await json("live/lab/" + b.name);
     if (same(b, shown)) showLab(L);
   };
-  const show = async (b) => { shown = b; Object.assign(info, await fetchBrain(b.name)); showStages(); draw(); };
   const draw = () => {
-    const pick = $("brain");
-    pick.replaceChildren(...live.brains.map((b) => new Option(`${b.name.replace(".json", "")}, ${ago(b.time)}`, b.name)));
-    pick.value = shown.name;
-    $("shown").textContent = `Generation ${info.generations.at(-1)}, saved ${ago(shown.time)}`;
+    $("which").replaceChildren(...live.brains.map((b) => new Option(`${b.name.replace(".json", "")}, ${ago(b.time)}`, b.name)));
+    $("which").value = shown.name;
+    $("open").textContent = `${shown.name.replace(/^.*\/|\.json$/g, "")}, generation ${info.generations.at(-1)}, ${ago(shown.time)}`;
     $("log").textContent = live.log ? `${live.log.name}, ${ago(live.log.time)}\n${live.log.lines.join("\n")}` : "";
   };
-  $("brain").onchange = () => { $("follow").checked = false; show(live.brains.find((b) => b.name === $("brain").value)); };
+  const show = async (b) => { shown = b; Object.assign(info, await fetchBrain(b.name)); think(); draw(); $("lab").innerHTML = "<tr><td>Not measured yet.</td></tr>"; };
+  $("which").onchange = () => { $("follow").checked = false; show(live.brains.find((b) => b.name === $("which").value)); };
   $("follow").onchange = () => $("follow").checked && show(live.brains[0]);
   $("measure").onclick = measure;
   draw(); measure();
   setInterval(async () => {
-    live = await get("live/list").then((r) => r.json());
+    live = await json("live/list");
     const want = $("follow").checked ? live.brains[0] : live.brains.find((b) => b.name === shown.name);
     if (want && !same(want, shown)) await show(want);
-    else if (document.activeElement !== $("brain")) draw();
+    else if (document.activeElement !== $("which")) draw();
   }, 5000);
 }
+window.worm = { look, stage: W, at: stage, choose, view, state: () => ({ pace, felt: [...felt], marks, clock }) };

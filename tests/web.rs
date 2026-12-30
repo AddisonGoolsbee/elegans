@@ -16,3 +16,19 @@ fn page_calls_work() {
     assert!(out.iter().all(|x| x.is_finite()));
     assert!((out[0] - 3.0).abs() < 0.01);
 }
+
+#[test]
+fn a_copy_lives_the_same_life() {
+    let s = unsafe { &mut *stage_new(1) };
+    stage_step(s, 200);
+    let twin = unsafe { &mut *stage_copy(s) };
+    let life = |s: &mut Stage| {
+        stage_step(s, 300);
+        unsafe { std::slice::from_raw_parts(stage_look(s), OUT) }.to_vec()
+    };
+    let (a, b) = (life(s), life(twin));
+    assert!(a == b);
+    stage_poke(twin, 0);
+    assert!(life(s) != life(twin));
+    unsafe { stage_free(twin) };
+}

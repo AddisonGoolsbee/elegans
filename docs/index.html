@@ -4,100 +4,78 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>C. elegans, simulated</title>
-<meta name="description" content="A simulated C. elegans with an elastic body and all 302 of its neurons, wired like the real worm. Feed it, poke it, silence its neurons.">
+<meta name="description" content="A simulated worm steered by all 302 of its neurons, shaped and wired like the real animal's. Feed it, poke it, fire its neurons.">
+<meta name="theme-color" content="#000000">
 <link rel="canonical" href="https://elegans.gools.be/">
-<link rel="stylesheet" href="style.css">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><path d='M3 20c5-12 9-12 13-4s8 8 13-4' fill='none' stroke='%23ffc14d' stroke-width='5' stroke-linecap='round'/></svg>">
+<link rel="stylesheet" href="style.css?v=5da23c661a">
 </head>
 <body>
-<header>
-  <h1><i>C. elegans</i></h1>
-  <p>A 1 mm worm with 302 neurons, simulated. The wiring is the real worm's. The connection strengths evolved.</p>
-</header>
+<section id="side">
+  <h1>C. elegans</h1>
+  <p>A simulated worm, 1 mm long. Its 302 neurons are shaped, placed and wired like the real animal's, and they do all the steering.</p>
 
-<section id="live" hidden>
-  <label>Brain <select id="brain"></select></label>
-  <label><input type="checkbox" id="follow" checked> Always show the newest</label>
-  <button id="measure">Measure this one</button>
-  <span id="shown"></span>
-  <pre id="log"></pre>
-</section>
+  <div id="lens">
+    <canvas id="dish" role="img" aria-label="The worm in its dish, seen from above"></canvas>
+    <div id="scale">1 mm</div>
+  </div>
 
-<section id="stage" aria-label="Dish">
-  <canvas id="dish" tabindex="0" role="img" aria-label="Top view of a worm crawling on agar"></canvas>
-  <div id="readout" aria-live="off"></div>
-  <div id="scale"><span></span>1 mm</div>
-</section>
-
-<nav id="tools" aria-label="Controls">
-  <fieldset><legend>Click the dish to place</legend>
-    <label><input type="radio" name="tool" value="0" checked><span>Food</span></label>
-    <label><input type="radio" name="tool" value="1"><span>Salt</span></label>
-    <label><input type="radio" name="tool" value="2"><span>Repellent</span></label>
+  <div class="row" role="radiogroup" aria-label="What a click drops in the dish">
+    <label class="food"><input type="radio" name="tool" value="0" checked><span>Food</span></label>
+    <label class="salt"><input type="radio" name="tool" value="1"><span>Salt</span></label>
+    <label class="bad"><input type="radio" name="tool" value="2"><span>Repellent</span></label>
     <button id="clear">Clear</button>
-  </fieldset>
-  <fieldset><legend>Do to the worm</legend>
-    <button id="head">Touch head</button>
-    <button id="tail">Touch tail</button>
-    <button id="forward" aria-pressed="false">Switch on forward cells</button>
-    <button id="backward" aria-pressed="false">Switch on backward cells</button>
-    <button id="flood" aria-pressed="false">Add water</button>
-    <button id="heat" aria-pressed="false">Warm one side</button>
-  </fieldset>
-  <fieldset><legend>Speed</legend>
+  </div>
+  <p class="hint">Click the dish to drop it. Click the worm to poke it.</p>
+  <div class="row">
+    <button id="head">Poke head</button>
+    <button id="tail">Poke tail</button>
+    <span class="gap"></span>
     <button id="pause" aria-pressed="false">Pause</button>
-    <label><input type="radio" name="speed" value="1" checked><span>1x</span></label>
-    <label><input type="radio" name="speed" value="5"><span>5x</span></label>
-    <label><input type="radio" name="speed" value="25"><span>25x</span></label>
-  </fieldset>
-</nav>
+    <button id="speed" aria-label="Playback speed">1x</button>
+  </div>
+</section>
 
-<main>
-  <section class="wide">
-    <h2>Every neuron, live</h2>
-    <p>The stronger the fill, the more active. Click one to silence it. Hover to see what it connects to.</p>
-    <div class="row" id="presets"></div>
-    <div id="cells"></div>
-    <p id="about">&nbsp;</p>
-  </section>
+<section id="stage">
+  <canvas id="brain" role="img" aria-label="The worm's nervous system in 3D, lit by activity"></canvas>
+  <div id="labels" aria-hidden="true"></div>
 
-  <section class="wide">
-    <h2>Body wave</h2>
-    <p>The last 20 seconds, head at the top. Stripes leaning right mean the bend is traveling from head to tail, which pushes the worm forward.</p>
-    <canvas id="wave" role="img" aria-label="Bend along the body over the last 20 seconds"></canvas>
-    <div class="legend"><span class="ramp"></span><span>bent to its belly side</span><span>straight</span><span>bent to its back side</span></div>
-  </section>
+  <div id="top">
+    <div class="row" id="views" role="radiogroup" aria-label="View">
+      <label><input type="radio" name="view" value="head" checked><span>Head</span></label>
+      <label><input type="radio" name="view" value="body"><span>Whole worm</span></label>
+      <label><input type="radio" name="view" value="layers"><span>As a network</span></label>
+    </div>
+    <button id="open">How real is it?</button>
+  </div>
 
-  <section>
-    <h2>Senses</h2>
-    <div id="senses" class="bars"></div>
-  </section>
-  <section>
-    <h2>Chemistry</h2>
-    <label class="slide">Hunger <input id="hunger" type="range" min="0" max="1" step="0.01"><b id="hungerv"></b></label>
-    <div id="chem" class="bars"></div>
-  </section>
+  <div id="card" hidden>
+    <button id="close" aria-label="Close">×</button>
+    <h2 id="name"></h2>
+    <p id="role"></p>
+    <dl><dt>Hears from</dt><dd id="from"></dd><dt>Talks to</dt><dd id="to"></dd></dl>
+    <div class="row"><button id="fire" aria-pressed="false">Fire</button><button id="mute" aria-pressed="false">Silence</button></div>
+  </div>
 
-  <section class="wide">
-    <h2>Training</h2>
-    <label class="slide">Generation <input id="gen" type="range" min="0" step="1"><b id="genv"></b></label>
-    <p>Drag back to put an earlier brain in the same body.</p>
-  </section>
+  <div id="foot">
+    <p id="now" aria-live="polite"></p>
+    <ul id="key"><li class="k0">Senses</li><li class="k1">In between</li><li class="k2">Moves muscles</li><li class="k3">Throat</li><li class="dim">Brighter means firing. Click one.</li></ul>
+  </div>
+</section>
 
-  <section class="wide">
-    <h2>Does it match a real worm?</h2>
-    <p>It was trained to crawl like a normal worm, find food and react to touch. It never trained on the numbers marked <b>test</b>, so those are the fair comparison.</p>
-    <div class="scroll"><table id="lab"></table></div>
-  </section>
-
-  <section class="wide cols">
-    <div><h3>Real</h3><p>Which neurons connect and by how many synapses, which muscles each one drives, and most of the excite or inhibit signs. Agar drag comes from published estimates.</p></div>
-    <div><h3>Evolved</h3><p>Connection strengths and neuron timing. Nobody has measured most of them. Evolution also picks the sign of about a third of the synapses.</p></div>
-    <div><h3>Guessed</h3><p>How strongly each sense responds, how the head neurons feel bending, and what muscle work costs.</p></div>
-    <div><h3>Missing</h3><p>Light, humidity, pheromones, most neuropeptides, and the third dimension. Throat, egg laying and gut are one number each.</p></div>
-  </section>
-</main>
-
-<footer><a href="https://github.com/AddisonGoolsbee/elegans">Code and sources</a><a href="v1/">The first worm, with 10 neurons</a></footer>
-<script type="module" src="app.js"></script>
+<dialog id="about">
+  <form method="dialog"><button aria-label="Close">×</button></form>
+  <h2>How real is it?</h2>
+  <p><b>Real:</b> every neuron's position and shape, who connects to whom, and with how many synapses.</p>
+  <p><b>Learned:</b> how strong each connection is, and for about a third, whether it excites or calms. Nobody has measured that, so it was trained in simulated dishes to crawl and find food.</p>
+  <p><b>Rough or missing:</b> how strongly it senses things, most neuropeptides, light, and anything off the flat agar.</p>
+  <div class="scroll"><table id="lab"></table></div>
+  <div id="live" hidden>
+    <div class="row"><select id="which" aria-label="Brain"></select><label class="check"><input type="checkbox" id="follow" checked> Follow the newest</label><button id="measure">Measure</button></div>
+    <pre id="log"></pre>
+  </div>
+  <p class="links"><a href="https://github.com/AddisonGoolsbee/elegans">Code and sources</a> <a href="v1/">The first try, 10 made-up neurons</a></p>
+</dialog>
+<script type="module" src="app.js?v=5da23c661a"></script>
 </body>
 </html>
