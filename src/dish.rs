@@ -48,9 +48,9 @@ impl<const L: usize> Default for Lawn<L> {
     }
 }
 
-const EDGE: f32 = 0.15;
+pub(crate) const EDGE: f32 = 0.15;
 /// How far lawn smell carries before the air above the plate dilutes it, mm.
-const SMELL_REACH: f32 = 4.0;
+pub(crate) const SMELL_REACH: f32 = 4.0;
 
 impl<const L: usize> Lawn<L> {
     #[inline(always)]

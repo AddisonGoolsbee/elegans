@@ -43,6 +43,7 @@ pub fn release(x: f32) -> f32 {
     0.5 + 0.5 * x / (1.0 + x.abs())
 }
 
+#[derive(Clone)]
 pub struct Noise<const L: usize>([u32; L]);
 
 impl<const L: usize> Noise<L> {
