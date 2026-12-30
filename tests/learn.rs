@@ -15,7 +15,7 @@ fn slopes_match_small_changes() {
     // Tiring has a corner at zero.
     a.sections().iter().filter(|s| s.0 == "fatigue").for_each(|s| g[s.1.clone()].iter_mut().for_each(|x| *x = x.max(0.05)));
     let set = setup(3);
-    for name in ["shape", "straight", "salt", "back", "joints"] {
+    for name in ["shape", "straight", "salt", "back", "joints", "turn"] {
         let term = Score::names().iter().position(|n| *n == name).unwrap();
         let price: [f32; TERMS] = std::array::from_fn(|i| if i == term { 1.0 } else { 0.0 });
         let slopes = study(&a, &g, &set, SECONDS, &Aim { price, keep: 1.0 });

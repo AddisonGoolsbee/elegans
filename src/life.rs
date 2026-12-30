@@ -108,7 +108,7 @@ const STEER: f32 = 0.14;
 /// Closer to the salt than this there is nothing to steer for, mm.
 const THERE: f32 = 0.7;
 
-pub const TERMS: usize = 7;
+pub const TERMS: usize = 8;
 
 /// Means over the dishes each applies to.
 #[derive(Clone, Copy, Default, Debug)]
@@ -126,25 +126,27 @@ pub struct Score {
     /// 0 when every joint moves like the real one. Grows with the square of each joint's miss, so one
     /// stiff joint can't hide among 24.
     pub joints: f32,
+    /// 0 for a sharp turn after backing up as big as real ones, -1 for going on the way it came.
+    pub turn: f32,
     /// Body lengths per second, headward. Not trained on. Real worms made 0.232.
     pub speed: f32,
 }
 
 impl Score {
     pub fn total(&self, seeking: f32) -> f32 {
-        8.0 * self.shape + 8.0 * self.joints + 8.0 * self.back + self.straight + seeking * (self.salt + 4.0 * self.steer)
+        8.0 * self.shape + 8.0 * self.joints + 4.0 * self.turn + 8.0 * self.back + self.straight + seeking * (self.salt + 4.0 * self.steer)
     }
 
     pub fn names() -> [&'static str; TERMS] {
-        ["shape", "straight", "salt", "steer", "back", "joints", "speed"]
+        ["shape", "straight", "salt", "steer", "back", "joints", "turn", "speed"]
     }
 
     pub fn values(&self) -> [f32; TERMS] {
-        [self.shape, self.straight, self.salt, self.steer, self.back, self.joints, self.speed]
+        [self.shape, self.straight, self.salt, self.steer, self.back, self.joints, self.turn, self.speed]
     }
 
-    pub fn from_values([shape, straight, salt, steer, back, joints, speed]: [f32; TERMS]) -> Self {
-        Self { shape, straight, salt, steer, back, joints, speed }
+    pub fn from_values([shape, straight, salt, steer, back, joints, turn, speed]: [f32; TERMS]) -> Self {
+        Self { shape, straight, salt, steer, back, joints, turn, speed }
     }
 }
 
@@ -278,6 +280,16 @@ impl Setup {
         out
     }
 
+    /// Whether a worm should turn sharply in this window: it has just backed up, and its tail is clear.
+    fn turns(&self, l: usize, window: usize) -> bool {
+        matches!(self.task(l), Task::Drop | Task::Both) && self.way(l, window).is_none()
+    }
+
+    /// Sharp turns asked for, at least 1 so it can divide.
+    fn turned(&self, windows: usize) -> f32 {
+        (0..LANES * windows).filter(|i| self.turns(i % LANES, i / LANES)).count().max(1) as f32
+    }
+
     /// Windows that ask for each way of moving, over all dishes.
     fn asked(&self, windows: usize) -> [f32; 2] {
         [Way::Ahead, Way::Back].map(|w| {
@@ -402,6 +414,10 @@ fn per_turn(n: f32, set: &Setup) -> f32 {
     WINDOW as f32 / n / set.count(Task::Salt) / (full * full)
 }
 
+/// Radians of a sharp turn after backing up, toward the belly as most real ones are. Filmed worms off
+/// food turned 92 to 153 degrees after backing up for 1.5 s or more (medians, 14 turns).
+const OMEGA: f32 = -2.1;
+
 /// Turns a minute a worm and its mirror twin share over a window, which can't be steering.
 fn curl(turned: &Lanes, l: usize) -> f32 {
     0.5 * (turned[l] + turned[(l + PAIR) % LANES]) * 60.0 / TAU / (WINDOW as f32 * DT)
@@ -481,7 +497,10 @@ pub fn live(b: &Brain, set: &Setup, seconds: f32) -> Score {
                         out.steer -= (facing(&w.body.angle, l) - was - want).powi(2) * per_turn(n, set);
                     }
                 }
-                let turned = std::array::from_fn(|l| facing(&w.body.angle, l) - plan[l].1);
+                let turned: Lanes = std::array::from_fn(|l| facing(&w.body.angle, l) - plan[l].1);
+                for l in (0..LANES).filter(|&l| set.turns(l, at / WINDOW)) {
+                    out.turn -= (turned[l] / OMEGA - 1.0).powi(2) / set.turned(span.len() / WINDOW);
+                }
                 for l in (0..PAIR).filter(|&l| set.way(l, at / WINDOW) == Some(Way::Back)) {
                     out.straight -= SPIN * dizzy(curl(&turned, l)) / (0.5 * asked[1]);
                 }

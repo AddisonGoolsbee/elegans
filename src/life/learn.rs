@@ -111,7 +111,7 @@ fn rewind(b: &Brain, shots: &[Shot], set: &Setup, aim: &Aim, slopes: &mut Slopes
     let z = [0.0f32; LANES];
     let d = &set.dish;
     let stiff = joint_stiffness();
-    let [shape, straight, salt, steer, back, joints, _] = aim.price;
+    let [shape, straight, salt, steer, back, joints, turn, _] = aim.price;
 
     let fits: Vec<[(f32, Fit); LANES]> = span
         .clone()
@@ -171,9 +171,14 @@ fn rewind(b: &Brain, shots: &[Shot], set: &Setup, aim: &Aim, slopes: &mut Slopes
                 let steering = wanted(&was.center, &was.angle, set, l)
                     .map_or(0.0, |want| 2.0 * steer * (turned[l] - want) * per_turn(n, set));
                 let backing = set.way(l, (first - span.start) / WINDOW) == Some(Way::Back);
+                let sharp = if set.turns(l, (first - span.start) / WINDOW) {
+                    2.0 * turn * (turned[l] / OMEGA - 1.0) / OMEGA / set.turned(span.len() / WINDOW)
+                } else {
+                    0.0
+                };
                 let c = curl(&turned, l);
                 let per_radian = 0.5 * 60.0 / TAU / (WINDOW as f32 * DT);
-                steering + if backing { SPIN * straight * c / c.hypot(1.0) * per_radian / (0.5 * asked[1]) } else { 0.0 }
+                steering + sharp + if backing { SPIN * straight * c / c.hypot(1.0) * per_radian / (0.5 * asked[1]) } else { 0.0 }
             })
         })
         .collect();
