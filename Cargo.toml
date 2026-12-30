@@ -9,7 +9,6 @@ repository = "https://github.com/AddisonGoolsbee/evolved-worm"
 
 [lib]
 name = "worm"
-crate-type = ["rlib", "cdylib"]
 
 [[bin]]
 name = "worm"
