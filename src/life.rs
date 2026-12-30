@@ -217,7 +217,8 @@ pub fn lesson(seed: u32, lesson: Lesson) -> Setup {
                 Task::Drop if held => drop[l] = (drops.0, usize::MAX, drops.2),
                 Task::Drop | Task::Both => drop[l] = drops,
                 Task::Front => drop[l] = (drops.0, touch, drops.2),
-                Task::Rear => drop[l] = (drops.0, DELAY + WINDOW, drops.2),
+                // Outlasts the touch, so stopping early can't pass for noticing it.
+                Task::Rear => drop[l] = (drops.0, DELAY + 2 * WINDOW, drops.2),
                 Task::Fade => {
                     drop[l] = (0.0, 0, drops.2);
                     fade[l] = rate;
@@ -300,7 +301,7 @@ impl Setup {
         }
         match (window - first) % self.every() {
             w if w < self.lesson.backs() => Some(Way::Back),
-            // The touch comes as this window starts. A worm that ignored it would back up for half of it.
+            // The touch comes just before this window. A worm that ignored it would back up for all of it.
             w if w == self.lesson.backs() && self.task(l) != Task::Rear => None,
             _ => Some(Way::Ahead),
         }
@@ -333,7 +334,7 @@ impl Setup {
             let since = since % (self.every().min(1000) * WINDOW);
             match self.task(l) {
                 Task::Front if since < long => out[0][l] = 1.0,
-                Task::Rear if [long, 3 * WINDOW].iter().any(|s| (*s..s + DELAY).contains(&since)) => out[1][l] = 1.0,
+                Task::Rear if (WINDOW..long).contains(&since) || (3 * WINDOW..3 * WINDOW + DELAY).contains(&since) => out[1][l] = 1.0,
                 _ => {}
             }
         }

@@ -1,14 +1,16 @@
 //! What worms do when touched for half a second: speed each second after, front and back, while
-//! crawling and while backing up from repellent, and with the touch cells killed.
+//! crawling and while backing up from repellent, and with the touch cells killed. Also a touch held for
+//! 3.6 s while the nose stays in repellent.
 use worm::{brain::{Anatomy, DT}, evolve::Genome, lab::class_members, life::*, worm::Worm};
 fn main() {
     let a = Anatomy::load();
     for p in std::env::args().skip(1) {
         let b = a.compile(&Genome::read(&a, p.as_ref()).genes);
-        for (name, side, nose, dead) in [
-            ("front", Some(0), false, false), ("front, cells killed", Some(0), false, true),
-            ("back", Some(1), false, false), ("back, while backing up", Some(1), true, false),
-            ("none, while backing up", None, true, false), ("back, while backing up, cells killed", Some(1), true, true),
+        for (name, side, nose, dead, held) in [
+            ("back, nose still in repellent", Some(1), true, false, true), ("none, nose still in repellent", None, true, false, true),
+            ("front", Some(0), false, false, false), ("front, cells killed", Some(0), false, true, false),
+            ("back", Some(1), false, false, false), ("back, while backing up", Some(1), true, false, false),
+            ("none, while backing up", None, true, false, false), ("back, while backing up, cells killed", Some(1), true, true, false),
         ] {
             let mut speed = [0.0f32; 10];
             let (mut backed, mut turned) = (0, 0.0);
@@ -22,9 +24,9 @@ fn main() {
                 let mut back = [0.0f32; LANES];
                 let mut facing = [0.0f32; LANES];
                 for k in 0..at + 1000 {
-                    d.drip[0] = [if nose && (at - 200..at).contains(&k) { 0.7 } else { 0.0 }; LANES];
+                    d.drip[0] = [if nose && (at - 200..if held { at + 364 } else { at }).contains(&k) { 0.7 } else { 0.0 }; LANES];
                     w.poke = [[0.0; LANES]; 2];
-                    if let Some(s) = side && (at..at + 50).contains(&k) {
+                    if let Some(s) = side && (at..at + if held { 364 } else { 50 }).contains(&k) {
                         w.poke[s] = [1.0; LANES];
                     }
                     w.step(&b, &d);
