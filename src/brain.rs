@@ -284,6 +284,28 @@ impl Anatomy {
         self.classes.iter().position(|c| c == name).unwrap_or_else(|| panic!("no class {name}"))
     }
 
+    /// Genes for the synapses and gap junctions between two classes.
+    pub fn link_genes(&self, from: &str, to: &str) -> Vec<usize> {
+        let (f, t) = (self.class_id(from), self.class_id(to));
+        let mut v: Vec<usize> = self.data.chemical.iter().zip(&self.pair)
+            .filter(|(e, _)| (self.class[e.0], self.class[e.1]) == (f, t))
+            .map(|(_, p)| self.at.synapse + p)
+            .collect();
+        v.dedup();
+        v
+    }
+
+    pub fn gap_genes(&self, x: &str, y: &str) -> Vec<usize> {
+        let (x, y) = (self.class_id(x), self.class_id(y));
+        let mut v: Vec<usize> = self.data.gap.iter().zip(&self.gap_pair)
+            .filter(|(e, _)| [(x, y), (y, x)].contains(&(self.class[e.0], self.class[e.1])))
+            .map(|(_, p)| self.at.gap + p)
+            .collect();
+        v.sort();
+        v.dedup();
+        v
+    }
+
     pub fn neuron(&self, name: &str) -> usize {
         self.neurons.iter().position(|n| n.name == name).unwrap_or_else(|| panic!("no neuron {name}"))
     }
@@ -442,6 +464,15 @@ pub struct Brain {
     feel: Vec<(u32, u32, u32, f32)>,
     /// Per-step adaptation of salt, smell and temperature sense.
     pub adapt: [f32; 3],
+}
+
+impl Brain {
+    /// The same brain with some senses cut off.
+    pub fn numb(&self, senses: &[Sense]) -> Self {
+        let mut b = self.clone();
+        b.sense.retain(|s| !senses.iter().any(|x| *x as u32 == s.0));
+        b
+    }
 }
 
 #[derive(Clone)]

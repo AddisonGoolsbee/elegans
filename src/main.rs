@@ -40,6 +40,12 @@ enum Cmd {
     Score { model: PathBuf },
     /// Compare a worm with published measurements of real ones
     Lab { model: PathBuf },
+    /// Write the web page's data: genomes over training, lab results, wiring
+    Publish {
+        model: PathBuf,
+        #[arg(default_value = "docs/data")]
+        dir: PathBuf,
+    },
     /// The first worm, with 10 made-up neurons
     V1 {
         #[command(subcommand)]
@@ -82,7 +88,25 @@ fn main() {
         }
         Cmd::Lab { model } => {
             let a = Anatomy::load();
-            worm::lab::report(&a, &Genome::read(&a, &model).genes);
+            let g = Genome::read(&a, &model);
+            worm::lab::report(&a, g.generation, &g.genes).print();
+        }
+        Cmd::Publish { model, dir } => {
+            let a = Anatomy::load();
+            let g = Genome::read(&a, &model);
+            std::fs::create_dir_all(&dir).unwrap();
+            let mut stages = vec![(0, a.start.clone())];
+            stages.extend(g.history.iter().filter(|h| h.0 > 0 && h.0 < g.generation).cloned());
+            stages.push((g.generation, g.genes.clone()));
+            let bytes: Vec<u8> = stages.iter().flat_map(|s| &s.1).flat_map(|v| v.to_le_bytes()).collect();
+            std::fs::write(dir.join("worm.bin"), bytes).unwrap();
+            let gens: Vec<usize> = stages.iter().map(|s| s.0).collect();
+            let report = worm::lab::report(&a, g.generation, &g.genes);
+            let info = serde_json::json!({ "generations": gens, "lab": report, "muscles": a.muscles,
+                "chemicals": worm::brain::CHEMICALS });
+            std::fs::write(dir.join("worm.json"), info.to_string()).unwrap();
+            std::fs::copy("data/brain.json", dir.join("brain.json")).unwrap();
+            println!("{} stages, generation {}", stages.len(), g.generation);
         }
         Cmd::V1 { cmd } => first_worm(cmd),
     }
