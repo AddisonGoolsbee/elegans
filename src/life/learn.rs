@@ -236,6 +236,14 @@ fn rewind(b: &Brain, shots: &[Shot], set: &Setup, aim: &Aim, slopes: &mut Slopes
             let at = k - span.start;
             for (edge, sign) in [(0, 1.0), (WINDOW - 1, -1.0)] {
                 if at % WINDOW == edge {
+                    let i = at / WINDOW;
+                    let (start, end) = (&shots[span.start + i * WINDOW + 1].center, &shots[span.start + (i + 1) * WINDOW].center);
+                    for l in (0..LANES).filter(|&l| asks.sharp[i][l] && set.task(l) == Task::Fade) {
+                        for a in 0..2 {
+                            let pull = 2.0 * turn * STAY * (end[a][l] - start[a][l]) / (ROOM * ROOM) / asks.turned();
+                            body.center[a][l] += sign * pull;
+                        }
+                    }
                     for i in 0..LINKS {
                         for l in 0..LANES {
                             body.angle[i][l] += sign * on_window[at / WINDOW][l] / LINKS as f32;

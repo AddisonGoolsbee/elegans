@@ -33,6 +33,7 @@ fn main() {
         for sigma in [1.5f32, 2.0, 2.5] {
             let (mut reached, mut left, mut mean) = (0, 0, 0.0);
             let mut off: Vec<[f32; 3]> = vec![];
+            let mut long = vec![];
             for seed in 0..4u32 {
                 let mut d = plate_of(false);
                 let turn: [f32; LANES] = std::array::from_fn(|l| 0.2 * (l as f32 - 7.5));
@@ -57,6 +58,7 @@ fn main() {
                     };
                     for l in 0..LANES {
                         if v.speed[l] < 0.0 { since[l] += 1 } else if since[l] > 0 && since[l] < 10_000 {
+                            if since[l] > 50 { long.push(since[l] as f32 * DT) }
                             if since[l] > 100 && k - since[l] > 200 { off.push([aim(k - since[l], l), k as f32, l as f32]) }
                             since[l] = 0;
                         }
@@ -75,6 +77,10 @@ fn main() {
                 }
             }
             println!("{p} salt drop {sigma} mm wide: {reached} of 64 reach it, {left} of those leave for good, distance after 4 minutes {:.1} mm", mean / reached as f32);
+            long.sort_by(f32::total_cmp);
+            if let Some(worst) = long.last() {
+                println!("{p}   {} reversals, median {:.1} s, 90% under {:.1} s, worst {worst:.1} s", long.len(), long[long.len() / 2], long[long.len() * 9 / 10]);
+            }
             let done: Vec<_> = off.iter().filter(|o| o[2] < 0.0).collect();
             for (name, side) in [("belly", -1.0f32), ("back", 1.0)] {
                 // Salt to the belly side means the heading is off to the back side.

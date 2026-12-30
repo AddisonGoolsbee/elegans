@@ -136,7 +136,8 @@ pub struct Score {
     /// 0 when every joint moves like the real one. Grows with the square of each joint's miss, so one
     /// stiff joint can't hide among 24.
     pub joints: f32,
-    /// 0 for a sharp turn after backing up as big as real ones, -1 for going on the way it came.
+    /// 0 for a sharp turn after backing up as big as real ones, -1 for going on the way it came. Where
+    /// salt fades it also loses for ending up far from where it turned back.
     pub turn: f32,
     /// Body lengths per second, headward. Not trained on. Real worms made 0.232.
     pub speed: f32,
@@ -214,8 +215,7 @@ pub fn lesson(seed: u32, lesson: Lesson) -> Setup {
                 Task::Drop if held => drop[l] = (drops.0, usize::MAX, drops.2),
                 Task::Drop | Task::Both => drop[l] = drops,
                 Task::Front => drop[l] = (drops.0, touch, drops.2),
-                // Long enough that only the touch can turn it around in time.
-                Task::Rear => drop[l] = (drops.0, DELAY + 3 * WINDOW / 2, drops.2),
+                Task::Rear => drop[l] = (drops.0, DELAY + WINDOW, drops.2),
                 Task::Fade => {
                     drop[l] = (0.0, 0, drops.2);
                     fade[l] = rate;
@@ -288,7 +288,8 @@ impl Setup {
         }
         match (window - first) % self.every() {
             w if w < self.lesson.backs() => Some(Way::Back),
-            w if w == self.lesson.backs() => None,
+            // The touch comes as this window starts. A worm that ignored it would back up for half of it.
+            w if w == self.lesson.backs() && self.task(l) != Task::Rear => None,
             _ => Some(Way::Ahead),
         }
     }
@@ -509,6 +510,11 @@ fn per_turn(n: f32, set: &Setup) -> f32 {
 /// Radians of a sharp turn after backing up, toward the belly as most real ones are. Filmed worms off
 /// food turned 92 to 153 degrees after backing up for 1.5 s or more (medians, 14 turns).
 const OMEGA: f32 = -2.1;
+/// Millimeters a worm may move while it backs up from fading salt and turns. A reversal of 1.2 s, the
+/// median of 689 filmed ones, covers about this much.
+const ROOM: f32 = 0.4;
+/// Price of moving that far, next to not turning at all.
+const STAY: f32 = 0.25;
 
 /// Turns a minute a worm and its mirror twin share over a window, which can't be steering.
 fn curl(turned: &Lanes, l: usize) -> f32 {
@@ -575,6 +581,7 @@ pub fn live(b: &Brain, set: &Setup, seconds: f32) -> Score {
     let late = (LATE * seconds / DT) as usize;
     let mut from = [0.0f32; LANES];
     let mut plan = [(None, 0.0f32); LANES];
+    let mut was = [[0.0f32; LANES]; 2];
     for k in 0..steps {
         d.drip = set.drip(k);
         d.salt_base = set.salt(k);
@@ -585,6 +592,7 @@ pub fn live(b: &Brain, set: &Setup, seconds: f32) -> Score {
             let i = at / WINDOW;
             if at % WINDOW == 0 {
                 asks.next(set, &w.body.center);
+                was = w.body.center;
                 plan = std::array::from_fn(|l| ((asks.way[i][l] == Some(Way::Ahead)).then(|| wanted(&w.body.center, &w.body.angle, set, l)).flatten(), facing(&w.body.angle, l)));
                 fits = std::array::from_fn(|l| Fit::new(asks.way[i][l].unwrap_or(Way::Ahead)));
             }
@@ -597,6 +605,10 @@ pub fn live(b: &Brain, set: &Setup, seconds: f32) -> Score {
                 let turned: Lanes = std::array::from_fn(|l| facing(&w.body.angle, l) - plan[l].1);
                 for l in (0..LANES).filter(|&l| asks.sharp[i][l]) {
                     out.turn -= (turned[l] / OMEGA - 1.0).powi(2);
+                    if set.task(l) == Task::Fade {
+                        let moved: f32 = (0..2).map(|a| (w.body.center[a][l] - was[a][l]).powi(2)).sum();
+                        out.turn -= STAY * moved / (ROOM * ROOM);
+                    }
                 }
                 for l in (0..PAIR).filter(|&l| asks.way[i][l] == Some(Way::Back)) {
                     spin += dizzy(curl(&turned, l));
