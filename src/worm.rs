@@ -32,7 +32,7 @@ pub struct Worm<const L: usize> {
     /// 0 full, 1 starved.
     pub hunger: F<L>,
     pub time: f32,
-    noise: Noise<L>,
+    pub(crate) noise: Noise<L>,
 }
 
 impl<const L: usize> Worm<L> {

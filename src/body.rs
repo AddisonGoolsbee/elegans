@@ -2,6 +2,9 @@
 //! internal viscosity and muscle must balance. Units are mm, seconds and micronewtons.
 use crate::lanes::{F, ma, map, sin_cos};
 
+#[cfg(not(target_arch = "wasm32"))]
+pub mod learn;
+
 pub const LINKS: usize = 25;
 pub const JOINTS: usize = LINKS - 1;
 pub const LINK: f32 = 1.0 / LINKS as f32;

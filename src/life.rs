@@ -7,6 +7,9 @@ use crate::rng::Mt;
 use crate::worm::{HOME, Worm};
 use std::f32::consts::TAU;
 
+#[cfg(not(target_arch = "wasm32"))]
+pub mod learn;
+
 pub const LANES: usize = 16;
 type Lanes = F<LANES>;
 

@@ -48,10 +48,10 @@ impl<const L: usize> Default for Lawn<L> {
     }
 }
 
-const EDGE: f32 = 0.15;
+pub(crate) const EDGE: f32 = 0.15;
 /// How far smell drifts before it is lost, mm. A guess. In air it spreads at about 8 mm^2/s (butanone,
 /// arXiv 2301.05905), so a lawn's cloud is steady within seconds.
-const SMELL_REACH: f32 = 4.0;
+pub(crate) const SMELL_REACH: f32 = 4.0;
 
 impl<const L: usize> Lawn<L> {
     #[inline(always)]

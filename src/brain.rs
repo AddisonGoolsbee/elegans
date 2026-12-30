@@ -4,6 +4,9 @@ use crate::lanes::{F, Noise, ma, map, release};
 use serde::Deserialize;
 use std::collections::HashMap;
 
+#[cfg(not(target_arch = "wasm32"))]
+pub mod learn;
+
 pub const NEURONS: usize = 302;
 /// Neuron arrays are padded to a power of two so a masked index never needs a bounds check.
 const SLOTS: usize = 512;

@@ -1,6 +1,8 @@
-//! Evolution strategies: try pairs of opposite random tweaks, move toward the ones that did better.
+//! Two ways to improve a genome. `evolve` tries pairs of opposite random tweaks and moves toward the
+//! ones that did better. `learn` runs lives backwards to get the slope along every gene at once.
 use crate::brain::Anatomy;
-use crate::life::{Score, TERMS, live, setup};
+use crate::life::learn::{Aim, mirror, study};
+use crate::life::{LANES, Score, Setup, TERMS, live, setup};
 use crate::rng::Mt;
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -85,9 +87,53 @@ pub fn examine(a: &Anatomy, genes: &[f32], seeds: std::ops::Range<u32>, seconds:
     Score::from_values(sum)
 }
 
+/// Adam, with a rate that falls along a cosine and a slight pull back to the starting genes.
+struct Climb {
+    mean: Vec<f32>,
+    square: Vec<f32>,
+    rate: f32,
+    gens: usize,
+}
+
+impl Climb {
+    fn new(n: usize, rate: f32, gens: usize) -> Self {
+        Self { mean: vec![0.0; n], square: vec![0.0; n], rate, gens }
+    }
+
+    /// `slope` is along each gene measured in units of its scale.
+    fn step(&mut self, a: &Anatomy, genes: &mut [f32], slope: &[f32], g: usize) {
+        let left = 1.0 - g as f32 / self.gens as f32;
+        let rate = self.rate * (0.1 + 0.9 * (0.5 - 0.5 * (std::f32::consts::PI * left).cos()));
+        for i in 0..genes.len() {
+            let (m, v) = (&mut self.mean[i], &mut self.square[i]);
+            *m += 0.1 * (slope[i] - *m);
+            *v += 0.01 * (slope[i] * slope[i] - *v);
+            let (mh, vh) = (*m / (1.0 - 0.9f32.powi(g as i32)), *v / (1.0 - 0.99f32.powi(g as i32)));
+            genes[i] += rate * a.scale[i] * mh / (vh.sqrt() + 1e-6);
+            genes[i] += 2e-3 * rate * (a.start[i] - genes[i]);
+        }
+    }
+}
+
+fn report(a: &Anatomy, from: &mut Genome, seconds: f32, clock: std::time::Instant, out: &Path) {
+    let s = examine(a, &from.genes, 1_000_000..1_000_016, seconds);
+    let parts: Vec<String> = Score::names().iter().zip(s.values()).map(|(n, v)| format!("{n} {v:.2}")).collect();
+    println!(
+        "gen {:4}  {:5.0}s  total {:.2}  {}",
+        from.generation,
+        clock.elapsed().as_secs_f32(),
+        s.total(1.0),
+        parts.join("  ")
+    );
+    if from.generation >= from.history.last().map_or(0, |h| h.0 + h.0 / 4 + 20) {
+        from.history.push((from.generation, from.genes.clone()));
+    }
+    from.write(a, out);
+}
+
 pub fn evolve(a: &Anatomy, mut from: Genome, plan: &Plan, out: &Path) -> Genome {
     let n = a.at.len;
-    let (mut m, mut v) = (vec![0.0f32; n], vec![0.0f32; n]);
+    let mut climb = Climb::new(n, plan.rate, plan.gens);
     let mut rng = Mt::new(plan.seed);
     let clock = std::time::Instant::now();
     for g in 1..=plan.gens {
@@ -113,31 +159,60 @@ pub fn evolve(a: &Anatomy, mut from: Genome, plan: &Plan, out: &Path) -> Genome 
             let w = ((up - down) / spread).clamp(-2.5, 2.5) / plan.pairs as f32;
             (0..n).for_each(|i| slope[i] += w * e[i]);
         }
-        let left = 1.0 - g as f32 / plan.gens as f32;
-        let rate = plan.rate * (0.1 + 0.9 * (0.5 - 0.5 * (std::f32::consts::PI * left).cos()));
-        for i in 0..n {
-            m[i] += 0.1 * (slope[i] - m[i]);
-            v[i] += 0.01 * (slope[i] * slope[i] - v[i]);
-            let (mh, vh) = (m[i] / (1.0 - 0.9f32.powi(g as i32)), v[i] / (1.0 - 0.99f32.powi(g as i32)));
-            from.genes[i] += rate * a.scale[i] * mh / (vh.sqrt() + 1e-6);
-            from.genes[i] += 2e-3 * rate * (a.start[i] - from.genes[i]);
-        }
+        climb.step(a, &mut from.genes, &slope, g);
         from.generation += 1;
         if g % 20 == 0 || g == plan.gens {
-            let s = examine(a, &from.genes, 1_000_000..1_000_016, plan.seconds);
-            let parts: Vec<String> =
-                Score::names().iter().zip(s.values()).map(|(n, v)| format!("{n} {v:.2}")).collect();
-            println!(
-                "gen {:4}  {:5.0}s  total {:.2}  {}",
-                from.generation,
-                clock.elapsed().as_secs_f32(),
-                s.total(1.0),
-                parts.join("  ")
-            );
-            if from.generation >= from.history.last().map_or(0, |h| h.0 + h.0 / 4 + 20) {
-                from.history.push((from.generation, from.genes.clone()));
-            }
-            from.write(a, out);
+            report(a, &mut from, plan.seconds, clock, out);
+        }
+    }
+    from
+}
+
+pub struct Course {
+    /// Dishes per step. Each is lived twice, once mirrored.
+    pub dishes: usize,
+    pub gens: usize,
+    pub rate: f32,
+    pub seconds: f32,
+    /// How much of a slope survives each 10 ms on its way back in time.
+    pub keep: f32,
+    /// Longest slope one worm may add.
+    pub clip: f32,
+    pub seed: u32,
+}
+
+pub fn learn(a: &Anatomy, mut from: Genome, plan: &Course, out: &Path) -> Genome {
+    let n = a.at.len;
+    let mut climb = Climb::new(n, plan.rate, plan.gens);
+    let mut rng = Mt::new(plan.seed);
+    let clock = std::time::Instant::now();
+    let aim = Aim::split(plan.keep);
+    let mut saved = clock.elapsed();
+    for g in 1..=plan.gens {
+        let seeds: Vec<u32> = (0..plan.dishes).map(|_| rng.next_u32()).collect();
+        let slopes: Vec<Vec<f32>> = seeds
+            .par_iter()
+            .map(|&s| {
+                let set = setup(s);
+                let slopes = |s: &Setup| study(a, &from.genes, s, plan.seconds, &aim);
+                let (one, two) = rayon::join(|| slopes(&set), || slopes(&mirror(&set)));
+                let both: Vec<[f32; LANES]> = (0..n)
+                    .map(|i| std::array::from_fn(|l| 0.5 * a.scale[i] * (one[i][l] + two[i][l])))
+                    .collect();
+                let part: [f32; LANES] = std::array::from_fn(|l| {
+                    let size = both.iter().map(|v| v[l] * v[l]).sum::<f32>().sqrt();
+                    assert!(size.is_finite(), "slope blew up");
+                    (plan.clip / size.max(1e-9)).min(1.0) / plan.dishes as f32
+                });
+                both.iter().map(|v| (0..LANES).map(|l| v[l] * part[l]).sum()).collect()
+            })
+            .collect();
+        let slope: Vec<f32> = (0..n).map(|i| slopes.iter().map(|s| s[i]).sum()).collect();
+        climb.step(a, &mut from.genes, &slope, g);
+        from.generation += 1;
+        if (clock.elapsed() - saved).as_secs() >= 45 || g == plan.gens {
+            saved = clock.elapsed();
+            report(a, &mut from, plan.seconds, clock, out);
         }
     }
     from
