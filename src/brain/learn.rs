@@ -91,15 +91,19 @@ fn spread<const L: usize, const N: usize>(
     edges: &[[(u32, f32); 2]], slope: &mut [[F<L>; 2]], want: &F<L>, from: &[F<L>; N], out: &mut [F<L>; N], look: bool,
 ) {
     const { assert!(N.is_power_of_two()) };
+    let want = *want;
     for &(j, w) in edges.as_flattened() {
+        let out = &mut out[j as usize % N];
         for l in 0..L {
-            out[j as usize % N][l] = ma(w, want[l], out[j as usize % N][l]);
+            out[l] = ma(w, want[l], out[l]);
         }
     }
     if look {
+        let want: F<L> = map(|l| LOOK_EVERY as f32 * want[l]);
         for (&(j, _), s) in edges.as_flattened().iter().zip(slope.as_flattened_mut()) {
+            let from = &from[j as usize % N];
             for l in 0..L {
-                s[l] = ma(LOOK_EVERY as f32 * want[l], from[j as usize % N][l], s[l]);
+                s[l] = ma(want[l], from[l], s[l]);
             }
         }
     }
@@ -173,27 +177,29 @@ impl<const L: usize> Want<L> {
         let mut drive = [[0.0f32; L]; NEURONS];
         for i in 0..NEURONS {
             let n = noise.next();
-            let (rate, decay) = (b.rate[i], b.decay[i]);
+            // Read once out here, or the compiler won't turn the loop into SIMD.
+            let (rate, decay, jitter) = (b.rate[i], b.decay[i], b.jitter[i]);
+            let (hold, fatigue, rest) = (b.hold[i], b.fatigue[i], b.rest[i]);
+            let (level, old, new, fire, spare) = (self.level[i], was.level[i], now.level[i], from[i], was.tired[i]);
+            let (tired, mood, d) = (&mut self.tired[i], &mut self.mood[i], &mut drive[i]);
+            let [bias_s, hold_s, rate_s, decay_s] = [&mut slopes.bias, &mut slopes.hold, &mut slopes.rate, &mut slopes.decay].map(|s| &mut s[i]);
+            let [jitter_s, fatigue_s, rest_s] = [&mut slopes.jitter, &mut slopes.fatigue, &mut slopes.rest].map(|s| &mut s[i]);
+            let [out_fire, out_level] = out.get_disjoint_mut([i, SLOTS + i]).unwrap();
             for l in 0..L {
-                let w = self.level[i][l];
-                let old = was.level[i][l];
-                let grown = (now.level[i][l] - b.jitter[i] * n[l]) / decay;
-                let x = (grown - old) / rate;
-                let d = w * decay * rate;
-                drive[i][l] = d;
-                self.mood[i][l] += d;
-                slopes.bias[i][l] += d;
-                slopes.hold[i][l] += d * from[i][l];
-                slopes.rate[i][l] += w * decay * x;
-                slopes.decay[i][l] += w * grown;
-                slopes.jitter[i][l] += w * n[l];
-                let spare = was.tired[i][l];
-                let t = self.tired[i][l];
-                slopes.fatigue[i][l] -= d * (spare - 0.5);
-                slopes.rest[i][l] += t * (from[i][l] - spare);
-                self.tired[i][l] = t * (1.0 - b.rest[i]) - b.fatigue[i] * d;
-                out[i][l] += b.hold[i] * d + b.rest[i] * t;
-                out[SLOTS + i][l] += w * decay;
+                let grown = (new[l] - jitter * n[l]) / decay;
+                let t = tired[l];
+                d[l] = level[l] * decay * rate;
+                mood[l] += d[l];
+                bias_s[l] += d[l];
+                hold_s[l] += d[l] * fire[l];
+                rate_s[l] += level[l] * decay * ((grown - old[l]) / rate);
+                decay_s[l] += level[l] * grown;
+                jitter_s[l] += level[l] * n[l];
+                fatigue_s[l] -= d[l] * (spare[l] - 0.5);
+                rest_s[l] += t * (fire[l] - spare[l]);
+                tired[l] = t * (1.0 - rest) - fatigue * d[l];
+                out_fire[l] += hold * d[l] + rest * t;
+                out_level[l] += level[l] * decay;
             }
             let r = b.input_start[i] as usize..b.input_start[i + 1] as usize;
             spread(&b.input[r.clone()], &mut slopes.input[r], &drive[i], &from, &mut out, look);
@@ -323,20 +329,9 @@ impl Anatomy {
             let p = at.sense + x.0 as usize;
             add(p, x.2 * live(p), &s.sense[e]);
         }
-        let mut e = 0;
-        for (k, (dorsal, ventral, _, _)) in FEEL.iter().enumerate() {
-            for n in self.neurons.iter().filter(|n| n.row.is_some()) {
-                let side = match &n.name {
-                    x if x.starts_with(dorsal) => 1.0,
-                    x if x.starts_with(ventral) => -1.0,
-                    _ => continue,
-                };
-                let (_, lo, hi, _) = b.feel[e];
-                add(at.feel + k, side / (8.0 * (hi - lo + 1) as f32), &s.feel[e]);
-                e += 1;
-            }
+        for ((k, _, lo, hi, side), s) in self.feelers().into_iter().zip(&s.feel) {
+            add(at.feel + k, side / (8.0 * (hi - lo + 1) as f32), s);
         }
-        assert_eq!(e, b.feel.len());
         for i in 0..3 {
             let p = at.adapt + i;
             add(p, if (-2.0..2.0).contains(&g[p]) { -b.adapt[i] } else { 0.0 }, &s.adapt[i]);
