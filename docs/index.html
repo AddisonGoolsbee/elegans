@@ -1,5 +1,93 @@
 <!DOCTYPE html>
+<html lang="en">
+<head>
 <meta charset="utf-8">
-<title>Evolved worm</title>
-<meta http-equiv="refresh" content="0; url=v1/">
-<a href="v1/">Evolved worm</a>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>C. elegans, simulated</title>
+<meta name="description" content="A simulated C. elegans with an elastic body and all 302 of its neurons, wired like the real worm. Feed it, poke it, silence its neurons.">
+<link rel="canonical" href="https://elegans.gools.be/">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1><i>C. elegans</i></h1>
+  <p>A 1 mm worm with 302 neurons, simulated. The wiring is the real worm's. The connection strengths evolved.</p>
+</header>
+
+<section id="stage" aria-label="Dish">
+  <canvas id="dish" tabindex="0" role="img" aria-label="Top view of a worm crawling on agar"></canvas>
+  <div id="readout" aria-live="off"></div>
+  <div id="scale"><span></span>1 mm</div>
+</section>
+
+<nav id="tools" aria-label="Controls">
+  <fieldset><legend>Click the dish to place</legend>
+    <label><input type="radio" name="tool" value="0" checked><span>Food</span></label>
+    <label><input type="radio" name="tool" value="1"><span>Salt</span></label>
+    <label><input type="radio" name="tool" value="2"><span>Repellent</span></label>
+    <button id="clear">Clear</button>
+  </fieldset>
+  <fieldset><legend>Do to the worm</legend>
+    <button id="head">Touch head</button>
+    <button id="tail">Touch tail</button>
+    <button id="flood" aria-pressed="false">Add water</button>
+    <button id="heat" aria-pressed="false">Warm one side</button>
+  </fieldset>
+  <fieldset><legend>Speed</legend>
+    <button id="pause" aria-pressed="false">Pause</button>
+    <label><input type="radio" name="speed" value="1" checked><span>1x</span></label>
+    <label><input type="radio" name="speed" value="5"><span>5x</span></label>
+    <label><input type="radio" name="speed" value="25"><span>25x</span></label>
+  </fieldset>
+</nav>
+
+<main>
+  <section class="wide">
+    <h2>Every neuron, live</h2>
+    <p>The stronger the fill, the more active. Click one to silence it. Hover to see what it connects to.</p>
+    <div class="row" id="presets"></div>
+    <div id="cells"></div>
+    <p id="about">&nbsp;</p>
+  </section>
+
+  <section class="wide">
+    <h2>Body wave</h2>
+    <p>The last 20 seconds, head at the top. Stripes leaning right mean the bend is traveling from head to tail, which pushes the worm forward.</p>
+    <canvas id="wave" role="img" aria-label="Bend along the body over the last 20 seconds"></canvas>
+    <div class="legend"><span class="ramp"></span><span>bent to its belly side</span><span>straight</span><span>bent to its back side</span></div>
+  </section>
+
+  <section>
+    <h2>Senses</h2>
+    <div id="senses" class="bars"></div>
+  </section>
+  <section>
+    <h2>Chemistry</h2>
+    <label class="slide">Hunger <input id="hunger" type="range" min="0" max="1" step="0.01"><b id="hungerv"></b></label>
+    <div id="chem" class="bars"></div>
+  </section>
+
+  <section class="wide">
+    <h2>Training</h2>
+    <label class="slide">Generation <input id="gen" type="range" min="0" step="1"><b id="genv"></b></label>
+    <p>Drag back to put an earlier brain in the same body.</p>
+  </section>
+
+  <section class="wide">
+    <h2>Does it match a real worm?</h2>
+    <p>It was trained to crawl like a normal worm, find food and react to touch. It never trained on the numbers marked <b>test</b>, so those are the fair comparison.</p>
+    <div class="scroll"><table id="lab"></table></div>
+  </section>
+
+  <section class="wide cols">
+    <div><h3>Real</h3><p>Which neurons connect and by how many synapses, which muscles each one drives, and most of the excite or inhibit signs. Agar drag comes from published estimates.</p></div>
+    <div><h3>Evolved</h3><p>Connection strengths and neuron timing. Nobody has measured most of them. Evolution also picks the sign of about a third of the synapses.</p></div>
+    <div><h3>Guessed</h3><p>How strongly each sense responds, how the head neurons feel bending, and what muscle work costs.</p></div>
+    <div><h3>Missing</h3><p>Light, humidity, pheromones, most neuropeptides, and the third dimension. Throat, egg laying and gut are one number each.</p></div>
+  </section>
+</main>
+
+<footer><a href="https://github.com/AddisonGoolsbee/elegans">Code and sources</a><a href="v1/">The first worm, with 10 neurons</a></footer>
+<script type="module" src="app.js"></script>
+</body>
+</html>

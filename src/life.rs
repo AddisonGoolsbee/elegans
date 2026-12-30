@@ -1,5 +1,5 @@
 //! One minute in 16 dishes: what a genome is scored on.
-use crate::body::{AGAR, JOINTS, LINK, MAX_CURVATURE, WATER, joint_stiffness};
+use crate::body::{AGAR, JOINTS, LINK, LINKS, MAX_CURVATURE, WATER, joint_stiffness};
 use crate::brain::{Brain, DT};
 use crate::dish::{Blob, Dish, PLATE};
 use crate::lanes::{F, map};
@@ -27,7 +27,7 @@ pub const TASKS: [Task; LANES] = [
     Salt, Salt, Salt, Food, Food, Food, Graze, Graze, Repellent, Repellent, Heat, Heat, Touch, Touch, Bare, Bare,
 ];
 
-pub const TERMS: usize = 13;
+pub const TERMS: usize = 14;
 /// What a nanojoule per second of muscle work costs in score.
 const WORK_PRICE: f32 = 0.08;
 /// Roberts et al. 2016, controls: 0.26 to 0.36 strides a second on bare agar.
@@ -50,39 +50,41 @@ pub struct Score {
     pub rhythm: f32,
     /// Share of the body that takes part in the bending.
     pub whole: f32,
+    /// 0 for a worm that neither circles nor holds a fixed bend, negative otherwise.
+    pub straight: f32,
     /// Mechanical work by the muscles, nJ/s.
     pub work: f32,
 }
 
 impl Score {
     pub fn total(&self, seeking: f32) -> f32 {
-        2.0 * self.crawl + 0.6 * self.rhythm + 1.0 * self.whole - WORK_PRICE * self.work
+        2.0 * self.crawl + 0.6 * self.rhythm + 1.0 * self.whole + self.straight - WORK_PRICE * self.work
             + seeking
                 * (1.5 * self.salt
                     + 2.0 * self.food
                     + self.repellent
                     + self.heat
-                    + 0.7 * self.front
+                    + self.front
                     + 0.5 * self.back
                     + 0.5 * self.pump
-                    + 0.5 * self.wander
+                    + self.wander
                     + self.graze)
     }
 
     pub fn names() -> [&'static str; TERMS] {
-        ["crawl", "salt", "food", "repellent", "heat", "front", "back", "pump", "wander", "graze", "rhythm", "whole", "work"]
+        ["crawl", "salt", "food", "repellent", "heat", "front", "back", "pump", "wander", "graze", "rhythm", "whole", "straight", "work"]
     }
 
     pub fn values(&self) -> [f32; TERMS] {
         [
             self.crawl, self.salt, self.food, self.repellent, self.heat, self.front, self.back, self.pump,
-            self.wander, self.graze, self.rhythm, self.whole, self.work,
+            self.wander, self.graze, self.rhythm, self.whole, self.straight, self.work,
         ]
     }
 
     pub fn from_values(v: [f32; TERMS]) -> Self {
-        let [crawl, salt, food, repellent, heat, front, back, pump, wander, graze, rhythm, whole, work] = v;
-        Self { crawl, salt, food, repellent, heat, front, back, pump, wander, graze, rhythm, whole, work }
+        let [crawl, salt, food, repellent, heat, front, back, pump, wander, graze, rhythm, whole, straight, work] = v;
+        Self { crawl, salt, food, repellent, heat, front, back, pump, wander, graze, rhythm, whole, straight, work }
     }
 }
 
@@ -98,6 +100,10 @@ pub struct Setup {
 /// Forward speed worth full marks, mm/s. Roberts et al. 2016 measured 0.16 to 0.24.
 const CRUISE: f32 = 0.22;
 const SETTLE: f32 = 4.0;
+/// Share of the time real worms spend backing up (Roberts et al. 2016).
+const BACKING: f32 = 0.16;
+/// Full circles a minute that go unpunished. A guess: worms do drift in wide arcs.
+const LOOPS: f32 = 0.3;
 /// Speed on a lawn next to off it. Sawin et al. 2000 show full worms slowing and starved worms
 /// slowing much more; these two ratios are my reading of their figure 1.
 const FED_PACE: f32 = 0.65;
@@ -171,7 +177,14 @@ pub fn live(b: &Brain, set: &Setup, seconds: f32) -> Score {
     let (mut travel, mut goal, mut late, mut back_time) = ([0.0f32; LANES], [0.0; LANES], [0.0; LANES], [0.0; LANES]);
     let (mut pump_on, mut pump_off, mut on) = ([0.0f32; LANES], [0.0f32; LANES], [0.0f32; LANES]);
     let mut pace = [0.0f32; LANES];
-    let (mut fled, mut sped) = ([0.0f32; LANES], [0.0f32; LANES]);
+    // Speed just before and just after each poke, and near the repellent and away from it.
+    let mut calm = [[(0.0f32, 0.0f32); LANES]; 2];
+    let mut jolt = [[(0.0f32, 0.0f32); LANES]; 2];
+    let mut near = [(0.0f32, 0.0f32); LANES];
+    let mut clear = [(0.0f32, 0.0f32); LANES];
+    let mut turned = [0.0f32; LANES];
+    let mut facing = [f32::NAN; LANES];
+    let mut kink = [[0.0f32; LANES]; JOINTS];
     let mut work = 0.0;
     let stiff = joint_stiffness();
     let mut strides = [0.0f32; LANES];
@@ -208,6 +221,11 @@ pub fn live(b: &Brain, set: &Setup, seconds: f32) -> Score {
                 bend2[n][l] += c * c;
             }
         }
+        for j in 0..JOINTS {
+            for l in 0..LANES {
+                kink[j][l] += w.body.curvature[j][l];
+            }
+        }
         for l in 0..LANES {
             lean[l] += DT / 3.0 * (w.body.curvature[12][l] - lean[l]);
             let c = w.body.curvature[12][l] - lean[l];
@@ -219,10 +237,20 @@ pub fn live(b: &Brain, set: &Setup, seconds: f32) -> Score {
             }
         }
         for l in 0..LANES {
+            let [mut fx, mut fy] = [0.0, 0.0];
+            for i in 0..LINKS {
+                fx += w.body.cos[i][l];
+                fy += w.body.sin[i][l];
+            }
+            let f = fy.atan2(fx);
+            if !facing[l].is_nan() {
+                turned[l] += (f - facing[l] + 1.5 * TAU).rem_euclid(TAU) - 0.5 * TAU;
+            }
+            facing[l] = f;
             let since = [t - set.pokes[0][l], t - set.pokes[1][l]];
             let reacting = since.iter().any(|s| (0.3..3.5).contains(s));
             if !reacting {
-                travel[l] += slow[l].clamp(-CRUISE, CRUISE);
+                travel[l] += slow[l].abs().min(CRUISE);
             }
             if slow[l] < -0.05 {
                 back_time[l] += 1.0;
@@ -244,18 +272,22 @@ pub fn live(b: &Brain, set: &Setup, seconds: f32) -> Score {
                 Repellent => {
                     let b = &d.repellent[0];
                     let r2 = (w.body.head[0][l] - b.x[l]).powi(2) + (w.body.head[1][l] - b.y[l]).powi(2);
-                    goal[l] -= (-r2 * b.tight[l]).exp();
+                    let dose = (-r2 * b.tight[l]).exp();
+                    let e = if dose > 0.15 { &mut near[l] } else { &mut clear[l] };
+                    *e = (e.0 + slow[l], e.1 + 1.0);
                 }
                 Heat => {
                     let now = d.warmth[l] + d.warmth_slope[0][l] * cx[l] + d.warmth_slope[1][l] * cy[l];
                     goal[l] += share * (1.0 - (now - HOME).max(0.0) / set.start[l]).max(0.0);
                 }
                 Touch => {
-                    if (0.5..3.0).contains(&since[0]) {
-                        fled[l] -= slow[l] / 0.2;
-                    }
-                    if (0.5..3.0).contains(&since[1]) {
-                        sped[l] += slow[l] / 0.2;
+                    for side in 0..2 {
+                        let e = match since[side] {
+                            x if (-2.0..0.0).contains(&x) => &mut calm[side][l],
+                            x if (0.5..3.0).contains(&x) => &mut jolt[side][l],
+                            _ => continue,
+                        };
+                        *e = (e.0 + slow[l], e.1 + 1.0);
                     }
                 }
                 Graze | Bare => {}
@@ -271,7 +303,11 @@ pub fn live(b: &Brain, set: &Setup, seconds: f32) -> Score {
         let ls = (0..LANES).filter(|&l| TASKS[l] == t);
         ls.clone().map(v).sum::<f32>() / ls.count() as f32
     };
-    let poked = 2.5 / DT;
+    let average = |e: (f32, f32)| e.0 / e.1;
+    // Compared with the same worm a moment earlier, so blind crawling scores 0.
+    let shift = |before: (f32, f32), after: (f32, f32), full: f32| {
+        if before.1 < 50.0 || after.1 < 50.0 { 0.0 } else { ((average(after) - average(before)) / full).clamp(-1.0, 1.0) }
+    };
     let mut pump = 0.0;
     for l in 0..LANES {
         let resting = pump_off[l] / (steps - on[l]).max(1.0);
@@ -280,17 +316,16 @@ pub fn live(b: &Brain, set: &Setup, seconds: f32) -> Score {
     }
     let crawling = (0..LANES).filter(|&l| TASKS[l] != Food && TASKS[l] != Graze);
     Score {
-        crawl: crawling.clone().map(|l| travel[l] / steps / CRUISE).sum::<f32>() / crawling.clone().count() as f32,
+        // Backing up is as good as going forward, up to the share real worms do.
+        crawl: crawling.clone().map(|l| travel[l] / steps / CRUISE - 2.0 * (back_time[l] / steps - BACKING).max(0.0)).sum::<f32>() / crawling.clone().count() as f32,
         salt: mean(Salt, &|l| goal[l] / late[l]),
         food: mean(Food, &|l| goal[l] / late[l]),
-        // Standing still is no way to avoid something.
-        repellent: mean(Repellent, &|l| (pace[l] / steps / CRUISE).min(1.0) + (6.0 * goal[l] / steps).max(-1.0)),
+        repellent: mean(Repellent, &|l| shift(clear[l], near[l], -1.5 * CRUISE)),
         heat: mean(Heat, &|l| goal[l] / late[l]),
-        front: mean(Touch, &|l| (fled[l] / poked).clamp(-1.0, 1.0)),
-        back: mean(Touch, &|l| (sped[l] / poked).clamp(-1.0, 1.0)),
+        front: mean(Touch, &|l| shift(calm[0][l], jolt[0][l], -2.0 * CRUISE)),
+        back: mean(Touch, &|l| shift(calm[1][l], jolt[1][l], 0.5 * CRUISE)),
         pump,
-        // Real worms spend about 16% of the time backing up (Roberts et al. 2016).
-        wander: mean(Bare, &|l| -((back_time[l] / steps - 0.16).abs() / 0.16).min(1.0)),
+        wander: mean(Bare, &|l| -((back_time[l] / steps - BACKING).abs() / BACKING).min(1.0)),
         graze: mean(Graze, &|l| {
             let want = CRUISE * (FED_PACE + (STARVED_PACE - FED_PACE) * set.hunger[l]);
             1.0 - (pace[l] / steps / want).max(0.05).ln().abs().min(1.5)
@@ -308,6 +343,16 @@ pub fn live(b: &Brain, set: &Setup, seconds: f32) -> Score {
             })
             .sum::<f32>()
             / (4 * LANES) as f32,
+        straight: (0..LANES)
+            .filter(|&l| matches!(TASKS[l], Touch | Bare | Graze))
+            .map(|l| {
+                let loops = turned[l].abs() / TAU * 60.0 / (steps * DT);
+                -(loops - LOOPS).clamp(0.0, 1.0)
+            })
+            .sum::<f32>()
+            / 6.0
+            - 0.3 * (0..JOINTS * LANES).map(|i| (kink[i / LANES][i % LANES] / steps).abs() / 5.0).sum::<f32>()
+                / (JOINTS * LANES) as f32,
         work: work / (LANES as f32 * seconds),
     }
 }

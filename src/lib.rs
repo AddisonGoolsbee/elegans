@@ -11,4 +11,5 @@ pub mod lanes;
 pub mod life;
 pub mod rng;
 pub mod v1;
+pub mod web;
 pub mod worm;

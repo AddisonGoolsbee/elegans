@@ -1,12 +1,13 @@
 //! Experiments on a finished worm, set up like the published ones.
 use crate::body::JOINTS;
-use crate::brain::{Anatomy, Brain, DT};
-use crate::life::LANES;
+use crate::brain::{Anatomy, Brain, DT, Sense};
+use crate::life::{LANES, Score, live, plate_of, setup};
 use crate::dish::Dish;
 use crate::worm::Worm;
 use rayon::prelude::*;
+use serde::Serialize;
 
-#[derive(Clone, Copy, Default, Debug)]
+#[derive(Clone, Copy, Default, Debug, Serialize)]
 pub struct Gait {
     /// mm/s while moving that way, thresholds as in Roberts et al. 2016.
     pub forward: f32,
@@ -104,43 +105,115 @@ pub fn class_members(a: &Anatomy, class: &str) -> Vec<usize> {
     v
 }
 
-pub fn report(a: &Anatomy, genes: &[f32]) {
+#[derive(Serialize)]
+pub struct Ablation {
+    pub class: String,
+    /// Change from normal in stride rate, forward speed and reverse speed.
+    pub simulated: [f32; 3],
+    pub real: [f32; 3],
+}
+
+#[derive(Serialize)]
+pub struct Slowing {
+    pub worm: String,
+    /// Speed on food over speed off it.
+    pub full: f32,
+    pub starved: f32,
+}
+
+/// A score with and without the sense behind it. No difference means the worm isn't using it.
+#[derive(Serialize)]
+pub struct Use {
+    pub skill: String,
+    pub with: f32,
+    pub without: f32,
+}
+
+#[derive(Serialize)]
+pub struct Report {
+    pub senses: Vec<Use>,
+    pub generation: usize,
+    pub normal: Gait,
+    pub water: Gait,
+    pub ablations: Vec<Ablation>,
+    pub slowing: Vec<Slowing>,
+}
+
+pub fn report(a: &Anatomy, generation: usize, genes: &[f32]) -> Report {
     let b = a.compile(genes);
-    let agar = crate::life::plate_of(false);
-    let show = |n: &str, g: &Gait| {
-        println!(
-            "{n:22} {:.2} Hz  fwd {:.3}  rev {:.3} mm/s  time fwd {:2.0}% rev {:2.0}%  bouts {:.1}s / {:.1}s  bend {:.1}/mm",
-            g.hz, g.forward, -g.reverse, 100.0 * g.forward_share, 100.0 * g.reverse_share, g.forward_bout,
-            g.reverse_bout, g.bend
-        )
-    };
+    let agar = plate_of(false);
     let normal = gait(&b, &agar, &[], 0.5, 70.0, 8);
-    println!("Bare agar");
-    show("simulated", &normal);
-    println!("{:22} 0.31 Hz  fwd 0.191  rev 0.270 mm/s  time fwd 76% rev 16%  bouts 5.3s / 1.9s", "real (Roberts 2016)");
-    let water = gait(&b, &crate::life::plate_of(true), &[], 0.5, 70.0, 8);
-    show("in water (never seen)", &water);
-    println!("{:22} about 2 Hz (Boyle 2012)", "real");
-
-    println!("\nKilling neurons: change from normal, simulated against real");
-    for (class, hz, fwd, rev) in ABLATIONS {
-        let g = gait(&b, &agar, &class_members(a, class), 0.5, 70.0, 8);
-        let pc = |x: f32, y: f32| 100.0 * (x / y.max(1e-6) - 1.0);
-        println!(
-            "{class}  stride rate {:+4.0}% / {:+4.0}%   forward {:+4.0}% / {:+4.0}%   reverse {:+4.0}% / {:+4.0}%",
-            pc(g.hz, normal.hz), pc(hz[1], hz[0]), pc(g.forward, normal.forward), pc(fwd[1], fwd[0]),
-            pc(g.reverse.abs(), normal.reverse.abs()), pc(rev[1], rev[0])
-        );
-    }
-
-    println!("\nSpeed on food next to off it (Sawin 2000: full worms slow through dopamine, starved ones more, through serotonin)");
-    let mut lawn = crate::life::plate_of(false);
+    let water = gait(&b, &plate_of(true), &[], 0.5, 70.0, 8);
+    let change = |x: f32, y: f32| x.abs() / y.abs().max(1e-6) - 1.0;
+    let ablations = ABLATIONS
+        .iter()
+        .map(|(class, hz, fwd, rev)| {
+            let g = gait(&b, &agar, &class_members(a, class), 0.5, 70.0, 8);
+            Ablation {
+                class: class.to_string(),
+                simulated: [change(g.hz, normal.hz), change(g.forward, normal.forward), change(g.reverse, normal.reverse)],
+                real: [hz, fwd, rev].map(|v| change(v[1], v[0])),
+            }
+        })
+        .collect();
+    let mut lawn = plate_of(false);
     lawn.lawn[0].radius = [20.0; LANES];
     lawn.lawn[0].density = [0.9; LANES];
-    let dopamine: Vec<usize> = ["CEP", "ADE", "PDE"].iter().flat_map(|c| class_members(a, c)).collect();
-    let serotonin: Vec<usize> = ["NSM", "ADF", "HSN"].iter().flat_map(|c| class_members(a, c)).collect();
-    for (name, dead) in [("intact", vec![]), ("no dopamine cells", dopamine), ("no serotonin cells", serotonin)] {
-        let ratio = |h: f32| gait(&b, &lawn, &dead, h, 50.0, 4).pace / gait(&b, &agar, &dead, h, 50.0, 4).pace.max(1e-6);
-        println!("{name:20} full {:.2}  starved {:.2}", ratio(0.0), ratio(1.0));
+    let cells = |cs: &[&str]| cs.iter().flat_map(|c| class_members(a, c)).collect::<Vec<_>>();
+    let slowing = [("Intact", vec![]), ("No dopamine cells", cells(&["CEP", "ADE", "PDE"])), ("No serotonin cells", cells(&["NSM", "ADF", "HSN"]))]
+        .into_iter()
+        .map(|(worm, dead)| {
+            let ratio = |h| gait(&b, &lawn, &dead, h, 50.0, 4).pace / gait(&b, &agar, &dead, h, 50.0, 4).pace.max(1e-6);
+            Slowing { worm: worm.to_string(), full: ratio(0.0), starved: ratio(1.0) }
+        })
+        .collect();
+    use Sense::*;
+    let trial = |b: &Brain| {
+        let all: Vec<_> = (0..24u32).into_par_iter().map(|i| live(b, &setup(3_000_000 + i), 60.0)).collect();
+        let n = all.len() as f32;
+        move |f: fn(&Score) -> f32| all.iter().map(f).sum::<f32>() / n
+    };
+    let whole = trial(&b);
+    let cases: [(&str, &[Sense], fn(&Score) -> f32); 6] = [
+        ("Finding salt", &[SaltUp, SaltDown], |s| s.salt),
+        ("Finding food", &[OdorUp, OdorDown, FoodSmell, Oxygen, OxygenDrop], |s| s.food),
+        ("Backing away from repellent", &[Repellent, TailRepellent], |s| s.repellent),
+        ("Leaving heat", &[Warming], |s| s.heat),
+        ("Backing up from a head touch", &[FrontTouch, Nose], |s| s.front),
+        ("Speeding up from a tail touch", &[BackTouch], |s| s.back),
+    ];
+    let senses = cases
+        .iter()
+        .map(|(skill, cut, f)| Use { skill: skill.to_string(), with: whole(*f), without: trial(&b.numb(cut))(*f) })
+        .collect();
+    Report { senses, generation, normal, water, ablations, slowing }
+}
+
+impl Report {
+    pub fn print(&self) {
+        let show = |n: &str, g: &Gait| {
+            println!(
+                "{n:22} {:.2} Hz  fwd {:.3}  rev {:.3} mm/s  time fwd {:2.0}% rev {:2.0}%  bouts {:.1}s / {:.1}s  bend {:.1}/mm",
+                g.hz, g.forward, -g.reverse, 100.0 * g.forward_share, 100.0 * g.reverse_share, g.forward_bout,
+                g.reverse_bout, g.bend
+            )
+        };
+        show("bare agar", &self.normal);
+        println!("{:22} 0.31 Hz  fwd 0.191  rev 0.270 mm/s  time fwd 76% rev 16%  bouts 5.3s / 1.9s", "real (Roberts 2016)");
+        show("in water (never seen)", &self.water);
+        println!("{:22} about 2 Hz (Boyle 2012)", "real");
+        println!("\nKilling neurons: change from normal, simulated / real");
+        for x in &self.ablations {
+            let p = |i: usize| format!("{:+4.0}% / {:+4.0}%", 100.0 * x.simulated[i], 100.0 * x.real[i]);
+            println!("{}  stride rate {}   forward {}   reverse {}", x.class, p(0), p(1), p(2));
+        }
+        println!("\nSkill with the sense and without it");
+        for x in &self.senses {
+            println!("{:32} {:+.2}  {:+.2}", x.skill, x.with, x.without);
+        }
+        println!("\nSpeed on food next to off it");
+        for x in &self.slowing {
+            println!("{:20} full {:.2}  starved {:.2}", x.worm, x.full, x.starved);
+        }
     }
 }

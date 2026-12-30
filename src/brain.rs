@@ -283,6 +283,28 @@ impl Anatomy {
         self.classes.iter().position(|c| c == name).unwrap_or_else(|| panic!("no class {name}"))
     }
 
+    /// Genes for the synapses and gap junctions between two classes.
+    pub fn link_genes(&self, from: &str, to: &str) -> Vec<usize> {
+        let (f, t) = (self.class_id(from), self.class_id(to));
+        let mut v: Vec<usize> = self.data.chemical.iter().zip(&self.pair)
+            .filter(|(e, _)| (self.class[e.0], self.class[e.1]) == (f, t))
+            .map(|(_, p)| self.at.synapse + p)
+            .collect();
+        v.dedup();
+        v
+    }
+
+    pub fn gap_genes(&self, x: &str, y: &str) -> Vec<usize> {
+        let (x, y) = (self.class_id(x), self.class_id(y));
+        let mut v: Vec<usize> = self.data.gap.iter().zip(&self.gap_pair)
+            .filter(|(e, _)| [(x, y), (y, x)].contains(&(self.class[e.0], self.class[e.1])))
+            .map(|(_, p)| self.at.gap + p)
+            .collect();
+        v.sort();
+        v.dedup();
+        v
+    }
+
     pub fn neuron(&self, name: &str) -> usize {
         self.neurons.iter().position(|n| n.name == name).unwrap_or_else(|| panic!("no neuron {name}"))
     }
@@ -447,6 +469,15 @@ pub struct Brain {
     pub adapt: [f32; 3],
 }
 
+impl Brain {
+    /// The same brain with some senses cut off.
+    pub fn numb(&self, senses: &[Sense]) -> Self {
+        let mut b = self.clone();
+        b.sense.retain(|s| !senses.iter().any(|x| *x as u32 == s.0));
+        b
+    }
+}
+
 #[derive(Clone)]
 pub struct Mind<const L: usize> {
     pub level: [F<L>; SLOTS],
@@ -454,6 +485,8 @@ pub struct Mind<const L: usize> {
     pub fire: [F<L>; 2 * SLOTS],
     pub muscle: [F<L>; MUSCLES],
     pub organ: [F<L>; 3],
+    /// Outside current into single neurons, like optogenetics.
+    pub inject: Vec<(usize, F<L>)>,
     /// Level of each chemical in `CHEMICALS`.
     pub chemical: [F<L>; POOLS.next_power_of_two()],
     mood: Box<[F<L>; NEURONS]>,
@@ -469,6 +502,7 @@ impl<const L: usize> Default for Mind<L> {
             fire: [[0.0; L]; 2 * SLOTS],
             muscle: [[0.0; L]; MUSCLES],
             organ: [[0.0; L]; 3],
+            inject: vec![],
             chemical: [[0.0; L]; POOLS.next_power_of_two()],
             mood: Box::new([[0.0; L]; NEURONS]),
             tick: 0,
@@ -506,6 +540,11 @@ impl<const L: usize> Mind<L> {
         for &(s, i, w) in &b.sense {
             for l in 0..L {
                 drive[i as usize][l] = ma(w, senses[s as usize][l], drive[i as usize][l]);
+            }
+        }
+        for (i, x) in &self.inject {
+            for l in 0..L {
+                drive[*i][l] += x[l];
             }
         }
         for &(i, lo, hi, w) in &b.feel {
