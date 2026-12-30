@@ -1,5 +1,6 @@
 //! Two ways to improve a genome. `evolve` tries pairs of opposite random tweaks and moves toward the
 //! ones that did better. `learn` runs lives backwards to get the slope along every gene at once.
+use crate::exam::exam;
 use crate::brain::Anatomy;
 use crate::life::learn::{Aim, prices, study};
 use crate::life::{Lesson, PAIR, Score, lesson, TERMS, live, setup};
@@ -195,6 +196,8 @@ pub struct Course {
     pub keep: f32,
     /// Longest slope one worm may add.
     pub clip: f32,
+    /// Random shift of every gene, in units of its scale, different for every batch of dishes.
+    pub shake: f32,
     /// Weight of finding salt next to crawling well.
     pub seeking: f32,
     pub lesson: Lesson,
@@ -208,15 +211,20 @@ pub fn learn(a: &Anatomy, mut from: Genome, plan: &Course, out: &Path) -> Genome
     let clock = std::time::Instant::now();
     let aim = Aim { price: prices(plan.seeking), keep: plan.keep };
     let mut saved = clock.elapsed();
-    let mut best = (score(a, &from.genes, plan.lesson, plan.seconds).total(1.0), from.genes.clone());
+    let mut best = (exam(a, &from.genes, 0).grade(), score(a, &from.genes, plan.lesson, plan.seconds).total(1.0), from.genes.clone());
+    println!("starts at grade {:.1}, total {:.2}", best.0, best.1);
     let mut fresh = 0;
     let mut at = from.genes.clone();
     for g in 1..=plan.gens {
         let seeds: Vec<u32> = (0..plan.dishes).map(|_| rng.next_u32()).collect();
         let slopes: Vec<Vec<f32>> = seeds
             .par_iter()
-            .map(|&s| {
-                let each = study(a, &at, &lesson(s, plan.lesson), plan.seconds, &aim);
+            .enumerate()
+            .map(|(i, &s)| {
+                // Batches come in twos that are shifted opposite ways.
+                let (mut r, way) = (Mt::new(seeds[i - i % 2]), if i % 2 == 0 { plan.shake } else { -plan.shake });
+                let shaken: Vec<f32> = at.iter().zip(&a.scale).map(|(x, c)| x + way * c * r.normal() as f32).collect();
+                let each = study(a, &shaken, &lesson(s, plan.lesson), plan.seconds, &aim);
                 // Averaged over a dish and its mirror image, a bias to one side gains nothing.
                 let both: Vec<[f32; PAIR]> = (0..n)
                     .map(|i| std::array::from_fn(|l| a.scale[i] * (each[i][l] + each[i][l + PAIR])))
@@ -236,12 +244,14 @@ pub fn learn(a: &Anatomy, mut from: Genome, plan: &Course, out: &Path) -> Genome
         if (clock.elapsed() - saved).as_secs() >= 45 || g == plan.gens {
             saved = clock.elapsed();
             let total = report(a, &mut from, plan.lesson, plan.seconds, clock, out);
-            if total > best.0 {
-                best = (total, from.genes.clone());
+            let grade = exam(a, &from.genes, 0).grade();
+            println!("grade {grade:.1}");
+            if grade > best.0 {
+                best = (grade, total, from.genes.clone());
                 from.write(a, &out.with_extension("best"));
-            } else if total < best.0 - FALL {
-                from.genes.clone_from(&best.1);
-                at.clone_from(&best.1);
+            } else if total < best.1 - FALL {
+                from.genes.clone_from(&best.2);
+                at.clone_from(&best.2);
                 climb = Climb::new(n, 0.5 * climb.rate, plan.gens);
                 fresh = g;
                 println!("fell too far, back to the best at rate {}", climb.rate);

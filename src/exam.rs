@@ -1,0 +1,253 @@
+//! One exam for a whole worm: what it does in dishes it never trained on, against what real worms do.
+//! Results of killing neurons are left out on purpose. Brains are picked by this, and those have to stay
+//! a check nobody picked for.
+use crate::brain::{Anatomy, Brain, DT};
+use crate::dish::Dish;
+use crate::evolve::examine;
+use crate::life::{LANES, Lesson, plate_of};
+use crate::worm::Worm;
+use rayon::prelude::*;
+
+type Row = [f32; LANES];
+type Plate = Dish<LANES, 1>;
+
+pub struct Mark {
+    pub name: &'static str,
+    pub value: f32,
+    /// What earns nothing and what earns everything.
+    pub scale: (f32, f32),
+}
+
+impl Mark {
+    pub fn credit(&self) -> f32 {
+        ((self.value - self.scale.0) / (self.scale.1 - self.scale.0)).clamp(0.0, 1.0)
+    }
+}
+
+pub struct Exam(pub Vec<Mark>);
+
+impl Exam {
+    /// Percent.
+    pub fn grade(&self) -> f32 {
+        100.0 * self.0.iter().map(Mark::credit).sum::<f32>() / self.0.len() as f32
+    }
+}
+
+/// 16 worms, step by step.
+struct Film {
+    speed: Vec<Row>,
+    angle: Vec<Row>,
+    center: Vec<[Row; 2]>,
+    head: Vec<[Row; 2]>,
+    /// Strongest repellent met by the nose.
+    dose: Row,
+    /// Mean output of each touch neuron.
+    touch: Vec<f32>,
+}
+
+fn film(b: &Brain, mut d: Plate, turn: Row, seed: u32, steps: usize, act: &dyn Fn(usize, &mut Plate, &mut [Row; 2])) -> Film {
+    let mut w = Worm::new([0.0; LANES], [0.0; LANES], turn, &d, 5000 + seed);
+    let cells = b.touch_cells();
+    let mut f = Film { speed: vec![], angle: vec![], center: vec![], head: vec![], dose: [0.0; LANES], touch: vec![0.0; cells.len()] };
+    for k in 0..steps {
+        w.poke = [[0.0; LANES]; 2];
+        act(k, &mut d, &mut w.poke);
+        w.step(b, &d);
+        let v = &w.body;
+        f.speed.push(v.speed);
+        f.angle.push(std::array::from_fn(|l| v.angle.iter().map(|a| a[l]).sum::<f32>() / v.angle.len() as f32));
+        f.center.push(v.center);
+        f.head.push(v.head);
+        let met = d.repellent_at(&v.head[0], &v.head[1]);
+        (0..LANES).for_each(|l| f.dose[l] = f.dose[l].max(met[l]));
+        f.touch.iter_mut().zip(&cells).for_each(|(t, &i)| *t += w.mind.fire[i][0] / steps as f32);
+    }
+    f
+}
+
+impl Film {
+    /// Seconds spent backing up from `from` to `to`.
+    fn backing(&self, l: usize, from: usize, to: usize) -> f32 {
+        self.speed[from..to].iter().filter(|s| s[l] < -0.05).count() as f32 * DT
+    }
+
+    /// Start and end of every time it backed up for over half a second.
+    fn reversals(&self, l: usize, from: usize) -> Vec<(usize, usize)> {
+        let (mut out, mut start) = (vec![], None);
+        for k in from..self.speed.len() {
+            match (self.speed[k][l] < 0.0, start) {
+                (true, None) => start = Some(k),
+                (false, Some(s)) => {
+                    if k - s > 50 {
+                        out.push((s, k));
+                    }
+                    start = None;
+                }
+                _ => {}
+            }
+        }
+        out
+    }
+
+    /// Mean heading over the stride that starts at a step.
+    fn facing(&self, l: usize, k: usize) -> f32 {
+        self.angle[k..k + STRIDE].iter().map(|a| a[l]).sum::<f32>() / STRIDE as f32
+    }
+
+    fn mean_speed(&self, l: usize, from: usize, to: usize) -> f32 {
+        self.speed[from..to].iter().map(|s| s[l]).sum::<f32>() / (to - from) as f32
+    }
+
+    fn far(&self, l: usize, k: usize, x: f32) -> f32 {
+        (self.head[k][0][l] - x).hypot(self.head[k][1][l])
+    }
+}
+
+/// Steps in one stride.
+const STRIDE: usize = 182;
+const SALT: f32 = 60.0;
+
+fn salted(x: f32, sigma: f32) -> Plate {
+    let mut d = plate_of(false);
+    (d.salt[0].x, d.salt[0].peak, d.salt[0].tight) = ([x; LANES], [SALT; LANES], [0.5 / (sigma * sigma); LANES]);
+    d
+}
+
+fn patch(d: &mut Plate, x: f32, y: Row) {
+    (d.repellent[0].x, d.repellent[0].y, d.repellent[0].peak, d.repellent[0].tight) = ([x; LANES], y, [1.0; LANES], [1.0; LANES]);
+}
+
+fn mean(v: &[f32]) -> f32 {
+    v.iter().sum::<f32>() / v.len().max(1) as f32
+}
+
+/// The value a share `q` of the list is under. No values earn the worst mark.
+fn at(mut v: Vec<f32>, q: f32, none: f32) -> f32 {
+    v.sort_by(f32::total_cmp);
+    v.get((v.len() as f32 * q) as usize).copied().unwrap_or(none)
+}
+
+fn share(v: impl Iterator<Item = bool>) -> f32 {
+    let v: Vec<f32> = v.map(|x| x as u8 as f32).collect();
+    mean(&v)
+}
+
+/// Every worm of four batches.
+fn worms(f: &[Film]) -> impl Iterator<Item = (&Film, usize)> {
+    f.iter().flat_map(|f| (0..LANES).map(move |l| (f, l)))
+}
+
+/// Brains are picked on paper 0 and reported on others, so luck in the picking doesn't count.
+pub fn exam(a: &Anatomy, genes: &[f32], paper: u32) -> Exam {
+    let b = &a.compile(genes);
+    let film = |b: &Brain, d, turn, seed, steps, act: &dyn Fn(usize, &mut Plate, &mut [Row; 2])| film(b, d, turn, 1000 * paper + seed, steps, act);
+    let fan = |wide: f32| -> Row { std::array::from_fn(|l| wide * (l as f32 - 7.5)) };
+    let ahead = [0.0; LANES];
+    // Staggered, so touches and drops land all over the stride.
+    let when = |s: u32| 1500 + 45 * s as usize;
+    let drip = |s: u32, strong: f32, long: usize| {
+        film(b, plate_of(false), ahead, s, 3000, &move |k, d, _| {
+            d.drip[0] = [if (when(s)..when(s) + long).contains(&k) { strong } else { 0.0 }; LANES]
+        })
+    };
+    let poke = |s: u32, side: usize| {
+        film(b, plate_of(false), ahead, 20 + s, 3000, &move |k, _, p| p[side] = [if (when(s)..when(s) + 50).contains(&k) { 1.0 } else { 0.0 }; LANES])
+    };
+    // Backing up from repellent that stays on the nose, with or without a touch on the tail.
+    let rear = |s: u32, touched: bool| {
+        film(b, plate_of(false), ahead, 30 + s, 2400, &move |k, d, p| {
+            d.drip[0] = [if k >= when(s) - 200 { 0.7 } else { 0.0 }; LANES];
+            p[1] = [if touched && (when(s)..when(s) + 50).contains(&k) { 1.0 } else { 0.0 }; LANES];
+        })
+    };
+    let fade = |s: u32, rate: f32| {
+        film(b, plate_of(false), ahead, 40 + s, 3200, &move |k, d, _| {
+            d.salt_base = [30.0 * (-rate * k.saturating_sub(when(s)).min(400) as f32 * DT).exp(); LANES];
+        })
+    };
+    let jobs: Vec<(usize, u32)> = (0..12).flat_map(|t| (0..4).map(move |s| (t, s))).collect();
+    let mut films: Vec<(usize, Film)> = jobs
+        .into_par_iter()
+        .map(|(t, s)| {
+            let f = match t {
+                0 => film(b, plate_of(false), ahead, s, 4000, &|_, _, _| {}),
+                1 => film(b, salted(5.0, 2.5), fan(0.1), 50 + s, 24000, &|_, _, _| {}),
+                2 => {
+                    let mut d = salted(5.0, 2.5);
+                    patch(&mut d, 2.5, [0.0; LANES]);
+                    film(b, d, fan(0.1), 60 + s, 24000, &|_, _, _| {})
+                }
+                3 => film(b, salted(1.95, 1.5), fan(0.2), 70 + s, 24000, &|_, _, _| {}),
+                4 => {
+                    let mut d = plate_of(false);
+                    patch(&mut d, 4.0, fan(0.1));
+                    film(b, d, ahead, 80 + s, 6000, &|_, _, _| {})
+                }
+                5 => drip(s, 0.05, 100),
+                6 => drip(s, 0.7, 100),
+                7 => film(b, plate_of(false), ahead, 90 + s, 3600, &|k, d, _| {
+                    d.drip = [[if k >= 1000 { 0.7 } else { 0.0 }; LANES], [if k >= 2400 { 0.7 } else { 0.0 }; LANES]];
+                }),
+                8 => fade(s, 0.1),
+                9 => poke(s, 0),
+                10 => poke(s, 1),
+                _ => rear(s % 2, s < 2),
+            };
+            (t, f)
+        })
+        .collect();
+    films.sort_by_key(|f| f.0);
+    let mut sets: Vec<Vec<Film>> = (0..12).map(|_| vec![]).collect();
+    films.into_iter().for_each(|(t, f)| sets[t].push(f));
+    let [plain, salt, behind, narrow, edge, weak, strong, held, fades, front, back, both] = sets.try_into().ok().unwrap();
+    let score = examine(a, genes, Lesson::All, 3_000_000 + 16 * paper..3_000_016 + 16 * paper, 40.0);
+
+    let every = |f: &[Film], g: &dyn Fn(&Film, usize, usize) -> f32| -> Vec<f32> {
+        f.iter().enumerate().flat_map(|(s, f)| (0..LANES).map(move |l| g(f, l, when(s as u32)))).collect()
+    };
+    let reach = |f: &[Film]| share(worms(f).map(|(f, l)| (0..f.head.len()).any(|k| f.far(l, k, 5.0) < 0.8)));
+    let turn = |f: &Film, l: usize, w: usize, until: usize| (f.facing(l, until) - f.facing(l, w - STRIDE)).abs().to_degrees();
+    let backs = |f: &[Film]| mean(&every(f, &|f, l, w| (f.backing(l, w, w + 600) > 0.5) as u8 as f32));
+    let drift = every(&plain, &|f, l, _| (f.facing(l, 3800) - f.facing(l, 1000)).to_degrees() / 28.0);
+    let runs: Vec<(&Film, usize, usize, usize)> =
+        worms(&narrow).flat_map(|(f, l)| f.reversals(l, 1000).into_iter().map(move |(s, e)| (f, l, s, e))).collect();
+    let toward: Vec<f32> = runs
+        .iter()
+        .filter(|r| r.3 + STRIDE < r.0.center.len())
+        .map(|&(f, l, _, e)| {
+            let (p, q) = (&f.center[e], &f.center[e + STRIDE]);
+            let x = (q[1][l] - p[1][l]).atan2(q[0][l] - p[0][l]) - (-p[1][l]).atan2(1.95 - p[0][l]);
+            x.sin().atan2(x.cos()).abs().to_degrees()
+        })
+        .collect();
+    let late = |f: &Film, l: usize| (21000..24000).step_by(20).map(|k| f.far(l, k, 1.95)).sum::<f32>() / 150.0;
+    // Ahead again a second after the touch began.
+    let heeds = |f: &[Film]| mean(&every(f, &|f, l, w| (f.mean_speed(l, w + 100, w + 150) > 0.0) as u8 as f32));
+    let quick: Vec<f32> = every(&back, &|f, l, w| f.mean_speed(l, w, w + 100) / f.mean_speed(l, w - 400, w).max(0.05));
+    let mark = |name, value, nothing, everything| Mark { name, value, scale: (nothing, everything) };
+    Exam(vec![
+        mark("crawl like filmed worms", score.shape, 0.7, 0.95),
+        mark("back up like filmed worms", score.back, 0.7, 0.95),
+        mark("every joint right", score.joints, -0.15, -0.01),
+        mark("crawl straight, deg/s", mean(&drift).abs(), 3.0, 0.5),
+        mark("find salt", reach(&salt), 0.5, 1.0),
+        mark("find salt behind repellent", reach(&behind), 0.3, 1.0),
+        mark("stay at a narrow drop", share(worms(&narrow).map(|(f, l)| late(f, l) < 4.5)), 0.5, 1.0),
+        mark("how close it stays, mm", at(worms(&narrow).map(|(f, l)| late(f, l)).collect(), 0.5, 9.0), 1.6, 0.6),
+        mark("crawl into a patch", share(worms(&edge).map(|(f, l)| f.dose[l] > 0.5)), 0.2, 0.0),
+        mark("back up from a weak drop", backs(&weak), 0.2, 1.0),
+        mark("back up from a strong drop", backs(&strong), 0.6, 1.0),
+        mark("turn after it, deg", at(every(&strong, &|f, l, w| turn(f, l, w, w + 800)), 0.5, 0.0), 30.0, 120.0),
+        mark("keep backing up while it lasts", share(worms(&held).map(|(f, l)| f.mean_speed(l, 1700, 2300) < -0.1)), 0.5, 1.0),
+        mark("go ahead with both ends in it", share(worms(&held).map(|(f, l)| f.mean_speed(l, 2900, 3500) > 0.1)), 0.5, 1.0),
+        mark("back up when salt fades", backs(&fades), 0.3, 1.0),
+        mark("time backing up at salt, s", at(runs.iter().map(|r| (r.3 - r.2) as f32 * DT).collect(), 0.5, 9.0), 5.0, 1.8),
+        mark("longest, s", at(runs.iter().map(|r| (r.3 - r.2) as f32 * DT).collect(), 0.995, 9.0), 9.0, 5.0),
+        mark("off the salt after it, deg", at(toward, 0.5, 180.0), 100.0, 45.0),
+        mark("back up when touched in front", backs(&front), 0.3, 1.0),
+        mark("turn after that, deg", at(every(&front, &|f, l, w| turn(f, l, w, w + 600)), 0.5, 180.0), 120.0, 40.0),
+        mark("speed after a touch behind", at(quick, 0.5, 0.0), 0.5, 1.0),
+        mark("turned around by a touch behind", heeds(&both[..2]) - heeds(&both[2..]), 0.0, 0.9),
+        mark("touch neurons at rest", plain.iter().map(|f| f.touch.iter().copied().fold(0.0, f32::max)).fold(0.0, f32::max), 0.6, 0.15),
+    ])
+}

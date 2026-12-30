@@ -6,6 +6,8 @@ pub mod dish;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod evolve;
 #[cfg(not(target_arch = "wasm32"))]
+pub mod exam;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod lab;
 pub mod lanes;
 pub mod life;
