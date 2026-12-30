@@ -481,6 +481,8 @@ pub struct Mind<const L: usize> {
     pub fire: [F<L>; SLOTS],
     pub muscle: [F<L>; MUSCLES],
     pub organ: [F<L>; 3],
+    /// Outside current into single neurons, like optogenetics.
+    pub inject: Vec<(usize, F<L>)>,
     /// Level of each chemical in `CHEMICALS`.
     pub chemical: [F<L>; POOLS],
     mood: Box<[F<L>; NEURONS]>,
@@ -496,6 +498,7 @@ impl<const L: usize> Default for Mind<L> {
             fire: [[0.0; L]; SLOTS],
             muscle: [[0.0; L]; MUSCLES],
             organ: [[0.0; L]; 3],
+            inject: vec![],
             chemical: [[0.0; L]; POOLS],
             mood: Box::new([[0.0; L]; NEURONS]),
             tick: 0,
@@ -539,6 +542,11 @@ impl<const L: usize> Mind<L> {
         for &(s, i, w) in &b.sense {
             for l in 0..L {
                 drive[i as usize][l] = ma(w, senses[s as usize][l], drive[i as usize][l]);
+            }
+        }
+        for (i, x) in &self.inject {
+            for l in 0..L {
+                drive[*i][l] += x[l];
             }
         }
         for &(i, lo, hi, w) in &b.feel {
