@@ -4,9 +4,13 @@ A simulation of *C. elegans*, the 1 mm worm: its body, its senses and all 302 of
 
 Watch it: https://elegans.gools.be
 
-It does two things so far. It crawls with the shape, speed and stride measured in 12 filmed worms, and it finds salt by taste, steering left or right as needed. 95% of worms reach the salt, 6% when there is none and 5% with their taste cells killed.
+It does three things so far, each checked against filmed worms or with the sense behind it cut:
 
-It can't back up, turn sharply, smell, eat or feel touch yet, so it loops around the salt once it arrives. Those come back one at a time, each once the ones before it hold up.
+- Crawls with the shape, speed and stride of 12 filmed worms.
+- Finds salt by taste, steering left or right as needed. 97% of worms reach it, 5% when there is none and 3% with their taste cells killed.
+- Backs away from repellent with the backward wave of 40 filmed reversals, then crawls off another way.
+
+It can't turn sharply, smell, eat or feel touch yet, so it loops around the salt once it arrives. The tip of its tail bends too little, and in lasting repellent it always backs up curving to one side. Skills come back one at a time, each once the ones before it hold up.
 
 ### Real, guessed and missing
 
@@ -22,7 +26,9 @@ cargo build --release
 cargo test --release
 uv run data/build.py             # rebuild data/brain.json from the published tables
 uv run data/crawl.py              # measure the crawl in recordings of real worms
-target/release/elegans learn runs/mine.json --seeking 0 --seconds 16 --keep 0.997   # from nothing to crawling in a few minutes
+target/release/elegans learn runs/mine.json --lesson gaits --seeking 0 --seconds 16 --keep 0.997   # from nothing to crawling both ways in a few minutes
+target/release/elegans learn runs/mine.json --lesson switch --seeking 0 --keep 0.997              # then changing between the two
+target/release/elegans learn runs/mine.json --lesson all --keep 0.997                             # then salt and brief drops
 target/release/elegans score runs/mine.json   # on dishes it never trained on
 target/release/elegans lab runs/mine.json     # against published measurements of real worms
 ./build-web.sh runs/mine.json                 # put it on the page
@@ -50,6 +56,6 @@ target/release/elegans v1 train  # evolve a new one, about a minute
 - Muscle timing: [Butler et al. 2015](https://doi.org/10.1098/rsif.2014.0963), used only as a test
 - Backward crawling from motor neurons that keep their own rhythm: [Gao et al. 2018](https://doi.org/10.7554/eLife.29915)
 - Drag: [Boyle, Berri and Cohen 2012](https://doi.org/10.3389/fncom.2012.00010)
-- The crawl: 12 recordings from the [Open Worm Movement Database](https://zenodo.org/communities/open-worm-movement-database), Schafer lab
+- Crawling and backing up: 19 recordings from the [Open Worm Movement Database](https://zenodo.org/communities/open-worm-movement-database), Schafer lab
 - Steering: [Iino and Yoshida 2009](https://doi.org/10.1523/JNEUROSCI.3633-08.2009)
 - Killing neurons: [Roberts et al. 2016](https://doi.org/10.7554/eLife.12572). Its neuron ablation results are kept out of training and used as the test.

@@ -124,12 +124,15 @@ fn rewind(b: &Brain, shots: &[Shot], set: &Setup, aim: &Aim, slopes: &mut Slopes
             })
         })
         .collect();
-    let kink: [Lanes; JOINTS] = std::array::from_fn(|j| {
-        std::array::from_fn(|l| fits.iter().map(|f| f[l].1.sum[j]).sum::<f32>() / n)
-    });
     let late = (LATE * steps as f32) as usize;
     let asked = set.asked(span.len() / WINDOW);
-    let on_kink = 4.0 * KINK * straight / n / JOINTS as f32 / set.count(Task::Bare);
+    let seen: Vec<[Fit; LANES]> = fits.iter().map(|w| w.map(|f| f.1)).collect();
+    let on_kink = [Way::Ahead, Way::Back].map(|way| {
+        let (kink, pairs) = kinks(&seen, set, way);
+        let price = 2.0 * KINK * straight / JOINTS as f32 / pairs / WINDOW as f32;
+        let windows: Lanes = std::array::from_fn(|l| (0..seen.len()).filter(|&i| set.way(l, i) == Some(way)).count().max(1) as f32);
+        kink.map(|k| -> Lanes { std::array::from_fn(|l| price * k[l] / windows[l]) })
+    });
     let on_turn: Vec<Lanes> = span
         .clone()
         .step_by(STRETCH)
@@ -144,15 +147,19 @@ fn rewind(b: &Brain, shots: &[Shot], set: &Setup, aim: &Aim, slopes: &mut Slopes
             })
         })
         .collect();
-    let on_steer: Vec<Lanes> = span
+    let on_window: Vec<Lanes> = span
         .clone()
         .step_by(WINDOW)
         .map(|first| {
             let (was, now) = (&shots[first + 1], &shots[first + WINDOW]);
+            let turned = std::array::from_fn(|l| facing(&now.angle, l) - facing(&was.angle, l));
             std::array::from_fn(|l| {
-                wanted(&was.center, &was.angle, set, l).map_or(0.0, |want| {
-                    2.0 * steer * (facing(&now.angle, l) - facing(&was.angle, l) - want) * per_turn(n, set)
-                })
+                let steering = wanted(&was.center, &was.angle, set, l)
+                    .map_or(0.0, |want| 2.0 * steer * (turned[l] - want) * per_turn(n, set));
+                let backing = set.way(l, (first - span.start) / WINDOW) == Some(Way::Back);
+                let c = curl(&turned, l);
+                let per_radian = 0.5 * 60.0 / TAU / (WINDOW as f32 * DT);
+                steering + if backing { SPIN * straight * c / c.hypot(1.0) * per_radian / (0.5 * asked[1]) } else { 0.0 }
             })
         })
         .collect();
@@ -173,8 +180,8 @@ fn rewind(b: &Brain, shots: &[Shot], set: &Setup, aim: &Aim, slopes: &mut Slopes
                 for j in 0..JOINTS {
                     let real = (angle(at) + start + phase[j]).cos();
                     bend[j][l] = price * (real + fit.mean(j) - now.curvature[j][l] / real_bend[j]) / real_bend[j];
-                    if set.task(l) == Task::Bare {
-                        bend[j][l] -= on_kink * kink[j][l] / BEND[j];
+                    if let Some(way) = set.way(l, at / WINDOW) {
+                        bend[j][l] -= on_kink[way as usize][j][l] / real_bend[j];
                     }
                 }
             }
@@ -197,7 +204,7 @@ fn rewind(b: &Brain, shots: &[Shot], set: &Setup, aim: &Aim, slopes: &mut Slopes
                 if at % WINDOW == edge {
                     for i in 0..LINKS {
                         for l in 0..LANES {
-                            body.angle[i][l] += sign * on_steer[at / WINDOW][l] / LINKS as f32;
+                            body.angle[i][l] += sign * on_window[at / WINDOW][l] / LINKS as f32;
                         }
                     }
                 }

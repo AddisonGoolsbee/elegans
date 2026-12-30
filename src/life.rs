@@ -160,7 +160,8 @@ pub fn lesson(seed: u32, lesson: Lesson) -> Setup {
         let slip = grip * u(0.75, 1.25);
         let ahead = u(0.0, TAU);
         let (side, sigma) = (u(0.0, TAU), u(1.8, 3.5));
-        let (far, peak) = (sigma * u(0.8, 1.8), u(20.0, 100.0));
+        let (far, peak) = (sigma * u(0.8, 1.8), u(10.0, 100.0));
+        let base = u(0.0, 50f32.ln()).exp();
         let drops = (u(0.3, 1.0), u(50.0, 150.0) as usize, u(1.0, 4.0) as usize);
         let drops = match lesson {
             Lesson::Gaits => (drops.0, usize::MAX, 0),
@@ -183,6 +184,7 @@ pub fn lesson(seed: u32, lesson: Lesson) -> Setup {
                 b.x[l] = far * (ahead + side).cos();
                 b.y[l] = far * (ahead + side).sin();
                 b.peak[l] = peak;
+                dish.salt_base[l] = base;
                 b.tight[l] = 1.0 / (2.0 * sigma * sigma);
             }
         }
@@ -280,7 +282,9 @@ pub(crate) fn angle(k: usize) -> f32 {
 /// Sum of squares of the real crawl over a window.
 pub(crate) const POWER: f32 = (JOINTS * WINDOW) as f32 / 2.0;
 /// Price of a lasting bend to one side.
-const KINK: f32 = 5.0;
+const KINK: f32 = 30.0;
+/// Price of backing up in a curve that ignores which side things are on.
+const SPIN: f32 = 3.0;
 
 /// Price of turning this many times a minute, square at first, then even.
 fn dizzy(turns: f32) -> f32 {
@@ -343,6 +347,30 @@ fn per_turn(n: f32, set: &Setup) -> f32 {
     WINDOW as f32 / n / set.count(Task::Salt) / (full * full)
 }
 
+/// Turns a minute a worm and its mirror twin share over a window, which can't be steering.
+fn curl(turned: &Lanes, l: usize) -> f32 {
+    0.5 * (turned[l] + turned[(l + PAIR) % LANES]) * 60.0 / TAU / (WINDOW as f32 * DT)
+}
+
+/// The bend each joint holds on average while moving one way, as far as mirror twins share it. Also
+/// how many pairs move that way at all.
+fn kinks(seen: &[[Fit; LANES]], set: &Setup, way: Way) -> ([Lanes; JOINTS], f32) {
+    let mut out = [[0.0; LANES]; JOINTS];
+    let mut pairs = 0.0f32;
+    for l in 0..PAIR {
+        let ours: Vec<_> = (0..seen.len()).filter(|&i| set.way(l, i) == Some(way)).collect();
+        if ours.is_empty() {
+            continue;
+        }
+        pairs += 1.0;
+        for j in 0..JOINTS {
+            let mean = ours.iter().map(|&i| seen[i][l].mean(j) + seen[i][l + PAIR].mean(j)).sum::<f32>() * 0.5 / ours.len() as f32;
+            (out[j][l], out[j][l + PAIR]) = (mean, mean);
+        }
+    }
+    (out, pairs.max(1.0))
+}
+
 /// Radians a real worm would turn over the coming window.
 fn wanted(center: &[Lanes; 2], angle: &[Lanes; LINKS], set: &Setup, l: usize) -> Option<f32> {
     let d = &set.dish;
@@ -367,7 +395,7 @@ pub fn live(b: &Brain, set: &Setup, seconds: f32) -> Score {
     let mut fits = [Fit::new(Way::Ahead); LANES];
     let asked = set.asked(span.len() / WINDOW);
     let mut out = Score::default();
-    let mut kink = [[0.0f32; LANES]; JOINTS];
+    let mut seen = vec![];
     let late = (LATE * seconds / DT) as usize;
     let mut from = [0.0f32; LANES];
     let mut plan = [(None, 0.0f32); LANES];
@@ -385,6 +413,10 @@ pub fn live(b: &Brain, set: &Setup, seconds: f32) -> Score {
                     if let (Some(want), was) = plan[l] {
                         out.steer -= (facing(&w.body.angle, l) - was - want).powi(2) * per_turn(n, set);
                     }
+                }
+                let turned = std::array::from_fn(|l| facing(&w.body.angle, l) - plan[l].1);
+                for l in (0..PAIR).filter(|&l| set.way(l, at / WINDOW) == Some(Way::Back)) {
+                    out.straight -= SPIN * dizzy(curl(&turned, l)) / (0.5 * asked[1]);
                 }
             }
             if at % STRETCH == 0 {
@@ -408,11 +440,7 @@ pub fn live(b: &Brain, set: &Setup, seconds: f32) -> Score {
                         None => {}
                     }
                 }
-            }
-            for j in 0..JOINTS {
-                for l in set.lanes(Task::Bare) {
-                    kink[j][l] += w.body.curvature[j][l] / BEND[j] / n;
-                }
+                seen.push(fits);
             }
         }
         if k >= late {
@@ -422,7 +450,10 @@ pub fn live(b: &Brain, set: &Setup, seconds: f32) -> Score {
             }
         }
     }
-    out.straight -= KINK * 2.0 * kink.as_flattened().iter().map(|k| k * k).sum::<f32>() / JOINTS as f32 / set.count(Task::Bare);
+    for way in [Way::Ahead, Way::Back] {
+        let (kink, pairs) = kinks(&seen, set, way);
+        out.straight -= KINK * 2.0 * (0..PAIR).map(|l| kink.iter().map(|k| k[l] * k[l]).sum::<f32>()).sum::<f32>() / JOINTS as f32 / pairs;
+    }
     out
 }
 
