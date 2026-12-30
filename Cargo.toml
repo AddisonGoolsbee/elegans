@@ -1,0 +1,33 @@
+[package]
+name = "evolved-worm"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "MIT"
+description = "A simulated C. elegans: body, dish and nervous system"
+repository = "https://github.com/AddisonGoolsbee/evolved-worm"
+
+[lib]
+name = "worm"
+crate-type = ["rlib", "cdylib"]
+
+[[bin]]
+name = "worm"
+path = "src/main.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+clap = { version = "4", features = ["derive"] }
+rayon = "1"
+nalgebra = "0.34"
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+
+[profile.test]
+opt-level = 3
