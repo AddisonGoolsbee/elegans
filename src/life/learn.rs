@@ -88,6 +88,7 @@ pub fn study(a: &Anatomy, genes: &[f32], set: &Setup, seconds: f32, aim: &Aim) -
     shots.push(Shot::of(&w));
     for k in 0..steps {
         d.drip = set.drip(k);
+        d.salt_base = set.salt(k);
         w.step(b, &d);
         shots.push(Shot::of(&w));
     }
@@ -109,30 +110,32 @@ fn rewind(b: &Brain, shots: &[Shot], set: &Setup, aim: &Aim, slopes: &mut Slopes
     let span = scored(steps);
     let n = span.len() as f32;
     let z = [0.0f32; LANES];
-    let d = &set.dish;
+    let mut d = set.dish.clone();
     let stiff = joint_stiffness();
     let [shape, straight, salt, steer, back, joints, turn, _] = aim.price;
 
+    let mut asks = Asks::default();
+    span.clone().step_by(WINDOW).for_each(|first| asks.next(set, &shots[first + 1].center));
     let fits: Vec<[(f32, Fit); LANES]> = span
         .clone()
         .step_by(WINDOW)
         .map(|first| {
             std::array::from_fn(|l| {
-                let mut f = Fit::new(set.way(l, (first - span.start) / WINDOW).unwrap_or(Way::Ahead));
+                let mut f = Fit::new(asks.way[(first - span.start) / WINDOW][l].unwrap_or(Way::Ahead));
                 (0..WINDOW).for_each(|k| f.add(k, &shots[first + k + 1].curvature, l));
                 (f.best().0, f)
             })
         })
         .collect();
     let late = (LATE * steps as f32) as usize;
-    let asked = set.asked(span.len() / WINDOW);
+    let asked = asks.asked();
     let seen: Vec<[Fit; LANES]> = fits.iter().map(|w| w.map(|f| f.1)).collect();
-    let missed = [Way::Ahead, Way::Back].map(|way| misses(&seen, set, way));
+    let missed = [Way::Ahead, Way::Back].map(|way| misses(&seen, &asks, way));
     // Weighing joints unequally makes the score depend on where in the stride each window is said to start.
     let on_start: Vec<Lanes> = (0..seen.len())
         .map(|i| {
             std::array::from_fn(|l| {
-                set.way(l, i).map_or(0.0, |w| {
+                asks.way[i][l].map_or(0.0, |w| {
                     let (start, fit) = &fits[i][l];
                     let slide = fit.slide(*start);
                     let pull: f32 = (0..JOINTS).map(|j| missed[w as usize][j] * slide[j]).sum();
@@ -142,9 +145,9 @@ fn rewind(b: &Brain, shots: &[Shot], set: &Setup, aim: &Aim, slopes: &mut Slopes
         })
         .collect();
     let on_kink = [Way::Ahead, Way::Back].map(|way| {
-        let (kink, pairs) = kinks(&seen, set, way);
+        let (kink, pairs) = kinks(&seen, &asks, way);
         let price = 2.0 * KINK * straight / JOINTS as f32 / pairs / WINDOW as f32;
-        let windows: Lanes = std::array::from_fn(|l| (0..seen.len()).filter(|&i| set.way(l, i) == Some(way)).count().max(1) as f32);
+        let windows: Lanes = std::array::from_fn(|l| asks.shared(l, way).len().max(1) as f32);
         kink.map(|k| -> Lanes { std::array::from_fn(|l| price * k[l] / windows[l]) })
     });
     let on_turn: Vec<Lanes> = span
@@ -155,7 +158,7 @@ fn rewind(b: &Brain, shots: &[Shot], set: &Setup, aim: &Aim, slopes: &mut Slopes
             let turns = turns(&from, &shots[first + STRETCH].angle);
             std::array::from_fn(|l| {
                 let slope = |x: f32| x / x.hypot(1.0);
-                let both = if set.task(l).drips() { 0.0 } else { 0.5 } * slope(0.5 * (turns[l] + turns[(l + PAIR) % LANES])) / PAIR as f32;
+                let both = if asks.plain(set, l, (first - span.start) / STRETCH) { 0.5 } else { 0.0 } * slope(0.5 * (turns[l] + turns[(l + PAIR) % LANES])) / PAIR as f32;
                 let alone = if set.task(l) == Task::Bare { slope(turns[l]) / set.count(Task::Bare) } else { 0.0 };
                 straight * PER_MINUTE * STRETCH as f32 / n * (both + alone)
             })
@@ -165,14 +168,17 @@ fn rewind(b: &Brain, shots: &[Shot], set: &Setup, aim: &Aim, slopes: &mut Slopes
         .clone()
         .step_by(WINDOW)
         .map(|first| {
+            let i = (first - span.start) / WINDOW;
             let (was, now) = (&shots[first + 1], &shots[first + WINDOW]);
             let turned = std::array::from_fn(|l| facing(&now.angle, l) - facing(&was.angle, l));
             std::array::from_fn(|l| {
-                let steering = wanted(&was.center, &was.angle, set, l)
+                let steering = (asks.way[i][l] == Some(Way::Ahead))
+                    .then(|| wanted(&was.center, &was.angle, set, l))
+                    .flatten()
                     .map_or(0.0, |want| 2.0 * steer * (turned[l] - want) * per_turn(n, set));
-                let backing = set.way(l, (first - span.start) / WINDOW) == Some(Way::Back);
-                let sharp = if set.turns(l, (first - span.start) / WINDOW) {
-                    2.0 * turn * (turned[l] / OMEGA - 1.0) / OMEGA / set.turned(span.len() / WINDOW)
+                let backing = asks.way[i][l] == Some(Way::Back);
+                let sharp = if asks.sharp[i][l] {
+                    2.0 * turn * (turned[l] / OMEGA - 1.0) / OMEGA / asks.turned()
                 } else {
                     0.0
                 };
@@ -189,6 +195,7 @@ fn rewind(b: &Brain, shots: &[Shot], set: &Setup, aim: &Aim, slopes: &mut Slopes
     let mut rest = Rest { used_to: [z; 3], oxygen_was: z };
     for k in (0..steps).rev() {
         let (was, now) = (&shots[k], &shots[k + 1]);
+        d.salt_base = set.salt(k);
         let mut bend = [z; JOINTS];
         if span.contains(&k) {
             let at = k - span.start;
@@ -196,7 +203,7 @@ fn rewind(b: &Brain, shots: &[Shot], set: &Setup, aim: &Aim, slopes: &mut Slopes
                 let (start, fit) = &fits[at / WINDOW][l];
                 let (real_bend, phase) = fit.way.real();
                 let price = |j: usize| {
-                    set.way(l, at / WINDOW).map_or(0.0, |w| {
+                    asks.way[at / WINDOW][l].map_or(0.0, |w| {
                         let whole = if w == Way::Ahead { shape } else { back };
                         2.0 / POWER * (whole + 2.0 * joints * missed[w as usize][j]) / asked[w as usize]
                     })
@@ -206,7 +213,7 @@ fn rewind(b: &Brain, shots: &[Shot], set: &Setup, aim: &Aim, slopes: &mut Slopes
                     bend[j][l] = (price(j) * (real + fit.mean(j) - now.curvature[j][l] / real_bend[j])
                         - on_start[at / WINDOW][l] * ahead)
                         / real_bend[j];
-                    if let Some(way) = set.way(l, at / WINDOW) {
+                    if let Some(way) = asks.way[at / WINDOW][l].filter(|_| asks.way[at / WINDOW][l] == asks.way[at / WINDOW][(l + PAIR) % LANES]) {
                         bend[j][l] -= on_kink[way as usize][j][l] / real_bend[j];
                     }
                 }
@@ -253,7 +260,7 @@ fn rewind(b: &Brain, shots: &[Shot], set: &Setup, aim: &Aim, slopes: &mut Slopes
             b, &was.view(), &now.view(), &now.senses, &was.curvature, &mut was.noise.clone(), k as u32, slopes,
         );
         unbend(&felt, &mut body.angle);
-        sense_back(b, was, d, &senses, &mut rest, &mut body, &mut mind, slopes);
+        sense_back(b, was, &d, &senses, &mut rest, &mut body, &mut mind, slopes);
         fade(aim.keep, &mut mind, &mut body);
     }
 }

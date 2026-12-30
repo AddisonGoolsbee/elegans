@@ -52,3 +52,12 @@ fn drops_land_where_the_lesson_says() {
         assert_eq!(seen[1][l], s.task(l) == Task::Tail);
     }
 }
+
+#[test]
+fn salt_fades_only_where_the_lesson_says() {
+    let s = setup(1);
+    for l in 0..LANES {
+        let least = (0..4000).map(|k| s.salt(k)[l] / s.dish.salt_base[l]).fold(1.0, f32::min);
+        assert_eq!(least < 0.9, s.task(l) == Task::Fade, "{least}");
+    }
+}
