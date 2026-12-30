@@ -231,14 +231,7 @@ pub fn report(a: &Anatomy, generation: usize, genes: &[f32]) -> Report {
         move |f: fn(&Score) -> f32| all.iter().map(f).sum::<f32>() / n
     };
     let whole = trial(&b);
-    let cases: [(&str, &[Sense], fn(&Score) -> f32); 6] = [
-        ("Finding salt", &[SaltUp, SaltDown], |s| s.salt),
-        ("Finding food", &[OdorUp, OdorDown, FoodSmell, Oxygen, OxygenDrop], |s| s.food),
-        ("Backing away from repellent", &[Repellent, TailRepellent], |s| s.repellent),
-        ("Leaving heat", &[Warming], |s| s.heat),
-        ("Backing up from a head touch", &[FrontTouch, Nose], |s| s.front),
-        ("Speeding up from a tail touch", &[BackTouch], |s| s.back),
-    ];
+    let cases: [(&str, &[Sense], fn(&Score) -> f32); 1] = [("Finding salt", &[SaltUp, SaltDown], |s| s.salt)];
     let senses = cases
         .iter()
         .map(|(skill, cut, f)| Use { skill: skill.to_string(), with: whole(*f), without: trial(&b.numb(cut))(*f) })

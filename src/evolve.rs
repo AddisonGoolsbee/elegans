@@ -1,7 +1,7 @@
 //! Two ways to improve a genome. `evolve` tries pairs of opposite random tweaks and moves toward the
 //! ones that did better. `learn` runs lives backwards to get the slope along every gene at once.
 use crate::brain::Anatomy;
-use crate::life::learn::{Aim, mirror, study};
+use crate::life::learn::{Aim, mirror, prices, study};
 use crate::life::{LANES, Score, Setup, TERMS, live, setup};
 use crate::rng::Mt;
 use rayon::prelude::*;
@@ -178,6 +178,8 @@ pub struct Course {
     pub keep: f32,
     /// Longest slope one worm may add.
     pub clip: f32,
+    /// Weight of finding salt next to crawling well.
+    pub seeking: f32,
     pub seed: u32,
 }
 
@@ -186,7 +188,7 @@ pub fn learn(a: &Anatomy, mut from: Genome, plan: &Course, out: &Path) -> Genome
     let mut climb = Climb::new(n, plan.rate, plan.gens);
     let mut rng = Mt::new(plan.seed);
     let clock = std::time::Instant::now();
-    let aim = Aim::split(plan.keep);
+    let aim = Aim { price: prices(plan.seeking), keep: plan.keep };
     let mut saved = clock.elapsed();
     for g in 1..=plan.gens {
         let seeds: Vec<u32> = (0..plan.dishes).map(|_| rng.next_u32()).collect();

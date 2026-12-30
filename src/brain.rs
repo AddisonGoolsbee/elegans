@@ -81,6 +81,9 @@ pub enum Sense {
 }
 pub const SENSES: usize = 19;
 
+/// Senses switched on so far.
+pub const AWAKE: [Sense; 3] = [Sense::SaltUp, Sense::SaltDown, Sense::Stretch];
+
 const RECEPTORS: [(Sense, &[&str]); SENSES] = [
     (Sense::SaltUp, &["ASEL"]),
     (Sense::SaltDown, &["ASER"]),
@@ -418,7 +421,7 @@ impl Anatomy {
             }
         }
         (b.mood_start, b.mood) = runs(&moved);
-        for (s, cells) in RECEPTORS {
+        for (s, cells) in RECEPTORS.into_iter().filter(|r| AWAKE.contains(&r.0)) {
             for c in cells {
                 b.sense.push((s as u32, self.neuron(c) as u32, 4.0 * grow(g[at.sense + s as usize])));
             }

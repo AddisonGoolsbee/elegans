@@ -30,7 +30,7 @@ enum Cmd {
         rate: f32,
         #[arg(long, default_value_t = 40.0)]
         seconds: f32,
-        /// Weight of finding, fleeing and feeding next to plain crawling
+        /// Weight of finding salt next to crawling well
         #[arg(long, default_value_t = 1.0)]
         seeking: f32,
         #[arg(long, default_value_t = 1)]
@@ -57,6 +57,9 @@ enum Cmd {
         /// Longest slope one worm may add
         #[arg(long, default_value_t = 0.3)]
         clip: f32,
+        /// Weight of finding salt next to crawling well
+        #[arg(long, default_value_t = 1.0)]
+        seeking: f32,
         #[arg(long, default_value_t = 1)]
         seed: u32,
     },
@@ -110,11 +113,11 @@ fn main() {
             let g = start.map_or_else(|| Genome::start(&a), |p| Genome::read(&a, p));
             evolve(&a, g, &Plan { pairs, gens, sigma, rate, seconds, seeking, seed }, &out);
         }
-        Cmd::Learn { out, from, gens, dishes, rate, seconds, keep, clip, seed } => {
+        Cmd::Learn { out, from, gens, dishes, rate, seconds, keep, clip, seeking, seed } => {
             let a = Anatomy::load();
             let start = if out.exists() { Some(&out) } else { from.as_ref() };
             let g = start.map_or_else(|| Genome::start(&a), |p| Genome::read(&a, p));
-            learn(&a, g, &Course { dishes, gens, rate, seconds, keep, clip, seed }, &out);
+            learn(&a, g, &Course { dishes, gens, rate, seconds, keep, clip, seeking, seed }, &out);
         }
         Cmd::Score { model } => {
             let a = Anatomy::load();
