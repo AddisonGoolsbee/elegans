@@ -11,7 +11,7 @@ async function fetchBrain(name) {
   return { generations: [...new Uint32Array(b, 4, n)], genes: b.slice(4 + 4 * n) };
 }
 let live = local && (await json("live/list"));
-const [T, { brainView, girth }, { dishView }, wasm, brain, shape, info] = await Promise.all([
+const [T, { brainView }, { dishView }, wasm, brain, shape, info] = await Promise.all([
   import("./lib/three.js" + version), import("./brain.js" + version), import("./dish.js" + version),
   WebAssembly.instantiateStreaming(get("worm.wasm")), json("data/brain.json"), json("data/shape.json"),
   local
@@ -75,7 +75,7 @@ function twins(i) {
 }
 
 // Dish and brain
-const dish = dishView($("dish"), girth), view = brainView(T, $("brain"), $("labels"), neurons, kindOf, shape, [...brain.chemical, ...brain.gap]);
+const dish = dishView($("dish"), $("scale")), view = brainView(T, $("brain"), $("labels"), neurons, kindOf, shape, [...brain.chemical, ...brain.gap]);
 const marks = [], dead = new Set(), firing = new Set();
 let picked = new Set(), hover = -1, speed = 1, paused = false, pace = 0, told = null, clock = 0;
 const WATCH = 4;
@@ -114,6 +114,8 @@ for (const [k, kind] of [[2, 0], [0, 1], [5, 2]]) if (!awake(k)) document.queryS
 document.querySelector("[name=tool]").checked = true;
 const pokes = awake(11);
 if (!pokes) { $("head").remove(); $("tail").remove(); $("hint").textContent = "Click to drop."; }
+$("in").onclick = () => dish.zoom(-1);
+$("out").onclick = () => dish.zoom(1);
 $("clear").onclick = () => { W.stage_clear(stage); marks.length = 0; };
 if (pokes) { $("head").onclick = () => touch(0); $("tail").onclick = () => touch(1); }
 const pause = (on) => { paused = on; $("pause").setAttribute("aria-pressed", on); $("pause").textContent = on ? "Play" : "Pause"; };
@@ -207,7 +209,7 @@ function frame(t) {
   was = t;
   if (!paused) { owed += dt * speed; const n = Math.floor(owed / DT); owed -= n * DT; advance(n); }
   const o = look();
-  dish.draw({ body: o.body, marks, dt, speed });
+  dish.draw({ body: o.body, marks, dt, speed, throat: o.organ[0] });
   const tags = NOTICE.filter((n) => felt[n.k] > 0.15 && !dead.has(n.i)).sort((a, b) => felt[b.k] - felt[a.k]).slice(0, 3).map((n) => ({ i: n.i, html: `${twins(n.i).name} <b>${n.text}</b>` }));
   for (const i of new Set([hover, ...picked])) if (i >= 0) { const k = tags.findIndex((g) => g.i === i); if (k >= 0) tags.splice(k, 1); tags.unshift({ i, html: i === hover ? `${neurons[i].name} <b>${job(i)}</b>` : neurons[i].name }); }
   view.draw({ body: o.body, fire: o.fire, muscle: o.muscle, throat: o.organ[0], dead, picked, tags, dt, time: t / 1000 });
@@ -266,4 +268,4 @@ if (local) {
     else if (document.activeElement !== $("which")) draw();
   }, 5000);
 }
-window.worm = { look, stage: W, at: stage, choose, view, state: () => ({ pace, felt: [...felt], marks, clock }) };
+window.worm = { look, dish, stage: W, at: stage, choose, view, state: () => ({ pace, felt: [...felt], marks, clock }) };
