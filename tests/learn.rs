@@ -18,7 +18,7 @@ fn slopes_match_small_changes() {
         .filter(|s| s.0 == "fatigue")
         .for_each(|s| g[s.1.clone()].iter_mut().for_each(|x| *x = x.max(0.05)));
     // An even and an odd batch, which have different tasks. Each asks for everything within 14 s.
-    for (dishes, name) in [6, 5]
+    for (dishes, name) in [6, 1]
         .into_iter()
         .flat_map(|d| ["shape", "straight", "salt", "back", "joints", "turn", "heed", "quiet"].map(|n| (d, n)))
     {
