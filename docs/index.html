@@ -8,7 +8,7 @@
 <meta name="theme-color" content="#000000">
 <link rel="canonical" href="https://elegans.gools.be/">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><path d='M3 20c5-12 9-12 13-4s8 8 13-4' fill='none' stroke='%23ffc14d' stroke-width='5' stroke-linecap='round'/></svg>">
-<link rel="stylesheet" href="style.css?v=7c73a250a8">
+<link rel="stylesheet" href="style.css?v=7163ddf65a">
 </head>
 <body>
 <section id="side">
@@ -20,14 +20,14 @@
     <div id="scale">1 mm</div>
   </div>
 
-  <div class="row" role="radiogroup" aria-label="What a click drops in the dish">
-    <label class="food"><input type="radio" name="tool" value="0" checked><span>Food</span></label>
-    <label class="salt"><input type="radio" name="tool" value="1"><span>Salt</span></label>
-    <label class="bad"><input type="radio" name="tool" value="2"><span>Repellent</span></label>
-    <button id="clear">Clear</button>
-  </div>
-  <p class="hint" id="hint">Click the dish to drop it. Click the worm to poke it.</p>
   <div class="row">
+    <div class="row" role="radiogroup" aria-label="What a click drops in the dish">
+      <label class="food"><input type="radio" name="tool" value="0" checked><span>Food</span></label>
+      <label class="salt"><input type="radio" name="tool" value="1"><span>Salt</span></label>
+      <label class="bad"><input type="radio" name="tool" value="2"><span>Repellent</span></label>
+    </div>
+    <button id="clear">Clear</button>
+    <p class="hint" id="hint">Click the dish to drop it, or the worm to poke it.</p>
     <button id="head">Poke head</button>
     <button id="tail">Poke tail</button>
     <span class="gap"></span>
@@ -42,22 +42,21 @@
 
   <div id="top">
     <div class="row" id="views" role="radiogroup" aria-label="View">
-      <label><input type="radio" name="view" value="head" checked><span>Head</span></label>
+      <label><input type="radio" name="view" value="layers" checked><span>Network</span></label>
+      <label><input type="radio" name="view" value="head"><span>Head</span></label>
       <label><input type="radio" name="view" value="body"><span>Whole worm</span></label>
-      <label><input type="radio" name="view" value="layers"><span>As a network</span></label>
     </div>
     <button id="open">How real is it?</button>
   </div>
 
-  <div id="card" hidden>
-    <button id="close" aria-label="Close">×</button>
-    <h2 id="name"></h2>
-    <p id="role"></p>
-    <dl><dt>Hears from</dt><dd id="from"></dd><dt>Talks to</dt><dd id="to"></dd></dl>
-    <div class="row"><button id="fire" aria-pressed="false">Fire</button><button id="mute" aria-pressed="false">Silence</button></div>
-  </div>
-
   <div id="foot">
+    <div id="card" hidden>
+      <button id="close" aria-label="Close">×</button>
+      <h2 id="name"></h2>
+      <p id="role"></p>
+      <dl><dt>Hears from</dt><dd id="from"></dd><dt>Talks to</dt><dd id="to"></dd></dl>
+      <div class="row"><button id="fire" aria-pressed="false">Fire</button><button id="mute" aria-pressed="false">Silence</button></div>
+    </div>
     <p id="now" aria-live="polite"></p>
     <ul id="key"><li class="k0">Senses</li><li class="k1">In between</li><li class="k2">Moves muscles</li><li class="k3">Throat</li><li class="dim">Brighter means firing. Click one.</li></ul>
   </div>
@@ -67,7 +66,7 @@
   <form method="dialog"><button aria-label="Close">×</button></form>
   <h2>How real is it?</h2>
   <p><b>Real:</b> every neuron's position and shape, who connects to whom, and with how many synapses.</p>
-  <p><b>Learned:</b> how strong each connection is, and for about a third, whether it excites or calms. Nobody has measured that, so it was trained in simulated dishes to crawl like filmed worms, find salt, back away from repellent and turn sharply. It can't smell, eat or feel a poke yet.</p>
+  <p><b>Learned:</b> how strong each connection is, and for about a third, whether it excites or calms. Nobody has measured that, so it was trained in simulated dishes to crawl like filmed worms, find salt, back away from repellent and turn sharply. It can't smell food, eat or feel a poke yet.</p>
   <p><b>Rough or missing:</b> how strongly it senses things, most neuropeptides, light, and anything off the flat agar.</p>
   <div class="scroll"><table id="lab"></table></div>
   <div id="live" hidden>
@@ -76,6 +75,6 @@
   </div>
   <p class="links"><a href="https://github.com/AddisonGoolsbee/elegans">Code and sources</a> <a href="v1/">The first try, 10 made-up neurons</a></p>
 </dialog>
-<script type="module" src="app.js?v=7c73a250a8"></script>
+<script type="module" src="app.js?v=7163ddf65a"></script>
 </body>
 </html>

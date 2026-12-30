@@ -199,7 +199,7 @@ export function brainView(T, canvas, labels, neurons, kindOf, shape, wires) {
   add(tube(0.145, 0.95, 90, (s) => 0.017 * girth(s)), material(SKIN, SKIN_PIXEL, { uniforms: { color: { value: new T.Vector3(0.45, 0.42, 0.3) }, glow: { value: 0.5 } } }), 3);
 
   const VIEWS = { head: { eye: [16, 22, 27], look: [0.5, 0, 1], morph: 0, anchor: 0 }, body: { eye: [14, 100, 88], look: [0, 0, 0], morph: 0, anchor: 1 }, layers: { eye: [-78, 42, 112], look: [-1, -4, 0], morph: 1, anchor: 1 } };
-  let view = VIEWS.head, anchor = 0, move = 1, from = null, heading = null, w = 1, h = 1, narrow = 1;
+  let view = VIEWS.layers, anchor = 0, move = 1, from = null, heading = null, w = 1, h = 1, narrow = 1;
   const eye = (v) => new T.Vector3(...v.eye).multiplyScalar(narrow);
   const spanOf = (v) => (v === VIEWS.head ? 0.75 : 1.35);
   function fit() {
@@ -216,7 +216,7 @@ export function brainView(T, canvas, labels, neurons, kindOf, shape, wires) {
   }
   controls.addEventListener("start", () => { if (move < 1) { move = 1; uniforms.morph.value = view.morph; anchor = view.anchor; } });
   new ResizeObserver(fit).observe(canvas);
-  fit(); show("head", true);
+  fit(); show("layers", true);
 
   const sp = spine.image.data, slow = new Float32Array(N), places = soma.map(() => new T.Vector3()), point = new T.Vector3();
   function pose(body, dt) {

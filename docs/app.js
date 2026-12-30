@@ -113,7 +113,7 @@ $("dish").onpointermove = (e) => $("dish").classList.toggle("near", pokes && rea
 for (const [k, kind] of [[2, 0], [0, 1], [5, 2]]) if (!awake(k)) document.querySelector(`[name=tool][value="${kind}"]`).parentElement.remove();
 document.querySelector("[name=tool]").checked = true;
 const pokes = awake(11);
-if (!pokes) { $("head").remove(); $("tail").remove(); $("hint").textContent = "Click the dish to drop salt."; }
+if (!pokes) { $("head").remove(); $("tail").remove(); $("hint").textContent = "Click to drop."; }
 $("clear").onclick = () => { W.stage_clear(stage); marks.length = 0; };
 if (pokes) { $("head").onclick = () => touch(0); $("tail").onclick = () => touch(1); }
 const pause = (on) => { paused = on; $("pause").setAttribute("aria-pressed", on); $("pause").textContent = on ? "Play" : "Pause"; };
