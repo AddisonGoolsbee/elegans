@@ -39,6 +39,12 @@ fn drops() -> [Drop; PATCHES] {
     std::array::from_fn(|_| Drop { amount: 0.0, age: 0.0, sharp: 1.0 })
 }
 
+/// Whether this worm has a sense switched on, numbered as in `Sense`.
+#[unsafe(no_mangle)]
+pub extern "C" fn sense_awake(sense: u32) -> u32 {
+    crate::brain::AWAKE.iter().any(|s| *s as u32 == sense) as u32
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn stage_new(seed: u32) -> *mut Stage {
     let anatomy = Anatomy::load();

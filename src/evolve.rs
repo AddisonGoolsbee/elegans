@@ -1,8 +1,8 @@
 //! Two ways to improve a genome. `evolve` tries pairs of opposite random tweaks and moves toward the
 //! ones that did better. `learn` runs lives backwards to get the slope along every gene at once.
 use crate::brain::Anatomy;
-use crate::life::learn::{Aim, mirror, prices, study};
-use crate::life::{LANES, Score, Setup, TERMS, live, setup};
+use crate::life::learn::{Aim, prices, study};
+use crate::life::{PAIR, Score, TERMS, live, setup};
 use crate::rng::Mt;
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -169,7 +169,7 @@ pub fn evolve(a: &Anatomy, mut from: Genome, plan: &Plan, out: &Path) -> Genome 
 }
 
 pub struct Course {
-    /// Dishes per step. Each is lived twice, once mirrored.
+    /// Batches of dishes per step.
     pub dishes: usize,
     pub gens: usize,
     pub rate: f32,
@@ -195,18 +195,17 @@ pub fn learn(a: &Anatomy, mut from: Genome, plan: &Course, out: &Path) -> Genome
         let slopes: Vec<Vec<f32>> = seeds
             .par_iter()
             .map(|&s| {
-                let set = setup(s);
-                let slopes = |s: &Setup| study(a, &from.genes, s, plan.seconds, &aim);
-                let (one, two) = rayon::join(|| slopes(&set), || slopes(&mirror(&set)));
-                let both: Vec<[f32; LANES]> = (0..n)
-                    .map(|i| std::array::from_fn(|l| 0.5 * a.scale[i] * (one[i][l] + two[i][l])))
+                let each = study(a, &from.genes, &setup(s), plan.seconds, &aim);
+                // Averaged over a dish and its mirror image, a bias to one side gains nothing.
+                let both: Vec<[f32; PAIR]> = (0..n)
+                    .map(|i| std::array::from_fn(|l| a.scale[i] * (each[i][l] + each[i][l + PAIR])))
                     .collect();
-                let part: [f32; LANES] = std::array::from_fn(|l| {
+                let part: [f32; PAIR] = std::array::from_fn(|l| {
                     let size = both.iter().map(|v| v[l] * v[l]).sum::<f32>().sqrt();
                     assert!(size.is_finite(), "slope blew up");
                     (plan.clip / size.max(1e-9)).min(1.0) / plan.dishes as f32
                 });
-                both.iter().map(|v| (0..LANES).map(|l| v[l] * part[l]).sum()).collect()
+                both.iter().map(|v| (0..PAIR).map(|l| v[l] * part[l]).sum()).collect()
             })
             .collect();
         let slope: Vec<f32> = (0..n).map(|i| slopes.iter().map(|s| s[i]).sum()).collect();

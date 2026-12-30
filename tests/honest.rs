@@ -7,7 +7,7 @@ use worm::worm::Worm;
 #[test]
 fn numb_worm_finds_no_salt() {
     let a = Anatomy::load();
-    let g = Genome::read(&a, "models/seed.json".as_ref());
+    let g = Genome::read(&a, "models/worm.json".as_ref());
     let b = a.compile(&g.genes).numb(&[SaltUp, SaltDown]);
     let mean = (0..12).map(|s| live(&b, &setup(5_000 + s), 60.0).salt).sum::<f32>() / 12.0;
     assert!(mean < 0.1, "{mean}");

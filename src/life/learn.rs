@@ -2,7 +2,7 @@
 use super::*;
 use crate::body::learn as body;
 use crate::body::learn::Pose;
-use crate::body::{LINK, LINKS, joint_stiffness};
+use crate::body::{LINK, joint_stiffness};
 use crate::brain::learn::{Slopes, View, Want};
 use crate::brain::{Anatomy, MUSCLES, NEURONS, SENSES, Sense};
 use crate::lanes::Noise;
@@ -70,18 +70,6 @@ pub fn prices(seeking: f32) -> [f32; TERMS] {
     })
 }
 
-/// The same dish with everything flipped to the worm's other side. Averaged over both, a bias to
-/// one side gains nothing, and what is left is steering.
-pub fn mirror(s: &Setup) -> Setup {
-    let mut dish = s.dish.clone();
-    let b = &mut dish.salt[0];
-    for l in 0..LANES {
-        let (c, n) = ((2.0 * s.heading[l]).cos(), (2.0 * s.heading[l]).sin());
-        (b.x[l], b.y[l]) = (c * b.x[l] + n * b.y[l], n * b.x[l] - c * b.y[l]);
-    }
-    Setup { dish, ..*s }
-}
-
 /// What to teach.
 pub struct Aim {
     pub price: [f32; TERMS],
@@ -122,7 +110,7 @@ fn rewind(b: &Brain, shots: &[Shot], set: &Setup, aim: &Aim, slopes: &mut Slopes
     let z = [0.0f32; LANES];
     let d = &set.dish;
     let stiff = joint_stiffness();
-    let [shape, straight, salt, _] = aim.price;
+    let [shape, straight, salt, steer, _] = aim.price;
 
     let fits: Vec<[(f32, Fit); LANES]> = span
         .clone()
@@ -135,12 +123,38 @@ fn rewind(b: &Brain, shots: &[Shot], set: &Setup, aim: &Aim, slopes: &mut Slopes
             })
         })
         .collect();
-    let kink: [[f32; BARE]; JOINTS] = std::array::from_fn(|j| {
+    let kink: [Lanes; JOINTS] = std::array::from_fn(|j| {
         std::array::from_fn(|l| fits.iter().map(|f| f[l].1.sum[j]).sum::<f32>() / n)
     });
     let late = (LATE * steps as f32) as usize;
-    let on_shape = 2.0 * shape * WINDOW as f32 / n / LANES as f32 / power();
-    let on_kink = 2.0 * straight * WINDOW as f32 / n / BARE as f32 / power();
+    let on_shape = 2.0 * shape * WINDOW as f32 / n / LANES as f32 / POWER;
+    let on_kink = 4.0 * KINK * straight / n / (JOINTS * BARE) as f32;
+    let on_turn: Vec<Lanes> = span
+        .clone()
+        .step_by(STRETCH)
+        .map(|first| {
+            let from = std::array::from_fn(|l| facing(&shots[first + 1].angle, l));
+            let turns = turns(&from, &shots[first + STRETCH].angle);
+            std::array::from_fn(|l| {
+                let slope = |x: f32| x / x.hypot(1.0);
+                let both = 0.5 * slope(0.5 * (turns[l] + turns[(l + PAIR) % LANES])) / PAIR as f32;
+                let alone = if bare(l) { slope(turns[l]) / BARE as f32 } else { 0.0 };
+                straight * PER_MINUTE * STRETCH as f32 / n * (both + alone)
+            })
+        })
+        .collect();
+    let on_steer: Vec<Lanes> = span
+        .clone()
+        .step_by(WINDOW)
+        .map(|first| {
+            let (was, now) = (&shots[first + 1], &shots[first + WINDOW]);
+            std::array::from_fn(|l| {
+                wanted(&was.center, &was.angle, d, l).map_or(0.0, |want| {
+                    2.0 * steer * (facing(&now.angle, l) - facing(&was.angle, l) - want) * per_turn(n)
+                })
+            })
+        })
+        .collect();
     let on_goal = salt / ((steps - late) * (LANES - BARE)) as f32;
 
     let mut mind = Want::<LANES>::default();
@@ -154,16 +168,40 @@ fn rewind(b: &Brain, shots: &[Shot], set: &Setup, aim: &Aim, slopes: &mut Slopes
             for l in 0..LANES {
                 let (start, fit) = &fits[at / WINDOW][l];
                 for j in 0..JOINTS {
-                    let real = BEND[j] * (angle(at) + start + PHASE[j]).cos();
-                    bend[j][l] = on_shape * (real + fit.mean(j) - now.curvature[j][l]);
-                    if l < BARE {
-                        bend[j][l] -= on_kink * kink[j][l];
+                    let real = (angle(at) + start + PHASE[j]).cos();
+                    bend[j][l] = on_shape * (real + fit.mean(j) - now.curvature[j][l] / BEND[j]) / BEND[j];
+                    if bare(l) {
+                        bend[j][l] -= on_kink * kink[j][l] / BEND[j];
+                    }
+                }
+            }
+        }
+        if span.contains(&k) {
+            let at = k - span.start;
+            for (edge, sign) in [(0, 1.0), (STRETCH - 1, -1.0)] {
+                if at % STRETCH == edge {
+                    for i in 0..LINKS {
+                        for l in 0..LANES {
+                            body.angle[i][l] += sign * on_turn[at / STRETCH][l] / LINKS as f32;
+                        }
+                    }
+                }
+            }
+        }
+        if span.contains(&k) {
+            let at = k - span.start;
+            for (edge, sign) in [(0, 1.0), (WINDOW - 1, -1.0)] {
+                if at % WINDOW == edge {
+                    for i in 0..LINKS {
+                        for l in 0..LANES {
+                            body.angle[i][l] += sign * on_steer[at / WINDOW][l] / LINKS as f32;
+                        }
                     }
                 }
             }
         }
         if k >= late {
-            for l in BARE..LANES {
+            for l in (0..LANES).filter(|&l| !bare(l)) {
                 let (dx, dy) = (d.salt[0].x[l] - now.center[0][l], d.salt[0].y[l] - now.center[1][l]);
                 let r = dx.hypot(dy).max(1e-3);
                 if r < 2.0 * set.start[l] {

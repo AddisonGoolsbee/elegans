@@ -1,6 +1,6 @@
 //! A life in 16 dishes: what a genome is scored on. For now only crawling and finding salt. Each
 //! other skill comes back once the ones before it hold up.
-use crate::body::{AGAR, JOINTS, WATER};
+use crate::body::{AGAR, JOINTS, LINKS, WATER};
 use crate::brain::{Brain, DT};
 use crate::dish::{Dish, PLATE};
 use crate::lanes::F;
@@ -14,13 +14,19 @@ pub mod learn;
 pub const LANES: usize = 16;
 type Lanes = F<LANES>;
 
-/// Dishes with nothing in them. The rest have salt.
-pub const BARE: usize = 4;
+/// Dishes come in mirrored pairs, this many lanes apart. A worm that steers turns opposite ways in the
+/// two, and one that merely curls turns the same way in both.
+pub const PAIR: usize = LANES / 2;
+/// Whether a dish has nothing in it. The rest have salt.
+pub fn bare(l: usize) -> bool {
+    l % PAIR < 2
+}
+const BARE: usize = 4;
 
 /// The crawl of 12 wild-type worms filmed off food, as measured by `data/crawl.py`: how far each
 /// joint bends per body length, head to tail, and where it is in the stride, in radians.
 pub const BEND: [f32; JOINTS] = [
-    8.1, 10.6, 10.5, 10.2, 9.8, 8.9, 8.2, 7.8, 7.4, 7.1, 6.6, 6.6, 6.8, 6.9, 6.8, 6.6, 6.4, 6.4, 6.4, 6.2, 6.2, 5.9,
+    8.0, 10.5, 10.5, 10.2, 9.8, 9.0, 8.2, 7.7, 7.3, 7.1, 6.7, 6.7, 6.8, 7.0, 6.8, 6.6, 6.3, 6.3, 6.3, 6.3, 6.2, 5.9,
     5.5, 5.2,
 ];
 pub const PHASE: [f32; JOINTS] = [
@@ -31,40 +37,50 @@ pub const PHASE: [f32; JOINTS] = [
 pub const STRIDE: f32 = 0.55;
 /// The crawl is compared over two strides at a time, free to start anywhere in the stride.
 const WINDOW: usize = (2.0 / STRIDE / DT) as usize;
-const SETTLE: f32 = 4.0;
+/// Turning is charged over stretches this long, so an early spin can't make up for later circling.
+const STRETCH: usize = 3 * WINDOW;
+const SETTLE: f32 = 2.0;
 /// Share of a life after which being near the salt counts.
 const LATE: f32 = 0.5;
 
-pub const TERMS: usize = 4;
+/// Turning rate toward salt straight to one side, rad/s. Real worms' turning follows the sine of the
+/// angle to the salt (Iino & Yoshida 2009). The size is a guess, about 8 degrees a second.
+const STEER: f32 = 0.14;
+/// Closer to the salt than this there is nothing to steer for, mm.
+const THERE: f32 = 0.7;
+
+pub const TERMS: usize = 5;
 
 /// Means over the dishes each applies to.
 #[derive(Clone, Copy, Default, Debug)]
 pub struct Score {
     /// 1 for exactly the real crawl, 0 for lying still.
     pub shape: f32,
-    /// 0 without a lasting bend to one side on a bare plate, negative with one.
+    /// 0 for a worm that favors neither side and goes straight on a bare plate, negative otherwise.
     pub straight: f32,
     /// Share of the way to the salt covered, 1 is on top of it.
     pub salt: f32,
-    /// Body lengths per second, headward. Not trained on. Real worms made 0.235.
+    /// 0 for turning toward the salt as real worms do, -0.5 for never turning.
+    pub steer: f32,
+    /// Body lengths per second, headward. Not trained on. Real worms made 0.232.
     pub speed: f32,
 }
 
 impl Score {
     pub fn total(&self, seeking: f32) -> f32 {
-        2.0 * self.shape + self.straight + seeking * 2.0 * self.salt
+        8.0 * self.shape + self.straight + seeking * (self.salt + 4.0 * self.steer)
     }
 
     pub fn names() -> [&'static str; TERMS] {
-        ["shape", "straight", "salt", "speed"]
+        ["shape", "straight", "salt", "steer", "speed"]
     }
 
     pub fn values(&self) -> [f32; TERMS] {
-        [self.shape, self.straight, self.salt, self.speed]
+        [self.shape, self.straight, self.salt, self.steer, self.speed]
     }
 
-    pub fn from_values([shape, straight, salt, speed]: [f32; TERMS]) -> Self {
-        Self { shape, straight, salt, speed }
+    pub fn from_values([shape, straight, salt, steer, speed]: [f32; TERMS]) -> Self {
+        Self { shape, straight, salt, steer, speed }
     }
 }
 
@@ -81,26 +97,32 @@ pub fn setup(seed: u32) -> Setup {
     let mut dish = Dish::blank();
     let mut heading = [0.0; LANES];
     let mut start = [1.0; LANES];
-    for l in 0..LANES {
+    for l in 0..PAIR {
         // Plates differ: wetter or drier, softer or firmer.
-        let grip = u(-0.5, 0.5).exp();
-        dish.drag[0][l] *= grip;
-        dish.drag[1][l] *= grip * u(0.75, 1.25);
-        heading[l] = u(0.0, TAU);
-        if l >= BARE {
-            let (away, sigma) = (u(0.0, TAU), u(1.8, 3.5));
-            start[l] = sigma * u(0.8, 1.8);
-            let b = &mut dish.salt[0];
-            b.x[l] = start[l] * away.cos();
-            b.y[l] = start[l] * away.sin();
-            b.peak[l] = u(20.0, 100.0);
-            b.tight[l] = 1.0 / (2.0 * sigma * sigma);
+        let grip = u(-1.0, 1.0).exp();
+        let slip = grip * u(0.75, 1.25);
+        let ahead = u(0.0, TAU);
+        let (side, sigma) = (u(0.0, TAU), u(1.8, 3.5));
+        let (far, peak) = (sigma * u(0.8, 1.8), u(20.0, 100.0));
+        for (l, side) in [(l, side), (l + PAIR, -side)] {
+            dish.drag[0][l] *= grip;
+            dish.drag[1][l] *= slip;
+            heading[l] = ahead;
+            if !bare(l) {
+                start[l] = far;
+                let b = &mut dish.salt[0];
+                b.x[l] = far * (ahead + side).cos();
+                b.y[l] = far * (ahead + side).sin();
+                b.peak[l] = peak;
+                b.tight[l] = 1.0 / (2.0 * sigma * sigma);
+            }
         }
     }
     Setup { dish, heading, start, seed }
 }
 
-/// Fit of the real crawl to one window, for one worm.
+/// Fit of the real crawl to one window, for one worm. Bends are in units of the real one at each joint,
+/// so the nose and tail tip count as much as the middle.
 #[derive(Clone, Copy)]
 pub(crate) struct Fit {
     sum: [f32; JOINTS],
@@ -114,8 +136,13 @@ pub(crate) fn angle(k: usize) -> f32 {
 }
 
 /// Sum of squares of the real crawl over a window.
-pub(crate) fn power() -> f32 {
-    BEND.iter().map(|a| a * a).sum::<f32>() * WINDOW as f32 / 2.0
+pub(crate) const POWER: f32 = (JOINTS * WINDOW) as f32 / 2.0;
+/// Price of a lasting bend to one side.
+const KINK: f32 = 5.0;
+
+/// Price of turning this many times a minute, square at first, then even.
+fn dizzy(turns: f32) -> f32 {
+    turns.hypot(1.0) - 1.0
 }
 
 impl Fit {
@@ -126,7 +153,7 @@ impl Fit {
     pub(crate) fn add(&mut self, k: usize, curvature: &[Lanes; JOINTS], l: usize) {
         let (s, c) = angle(k).sin_cos();
         for j in 0..JOINTS {
-            let x = curvature[j][l];
+            let x = curvature[j][l] / BEND[j];
             self.sum[j] += x;
             self.square += x * x;
             self.cos[j] += x * c;
@@ -143,22 +170,48 @@ impl Fit {
         let (mut x, mut y) = (0.0, 0.0);
         for j in 0..JOINTS {
             let (s, c) = PHASE[j].sin_cos();
-            x += BEND[j] * (self.cos[j] * c - self.sin[j] * s);
-            y += BEND[j] * (self.cos[j] * s + self.sin[j] * c);
+            x += self.cos[j] * c - self.sin[j] * s;
+            y += self.cos[j] * s + self.sin[j] * c;
         }
         ((-y).atan2(x), x.hypot(y))
     }
 
     fn shape(&self) -> f32 {
         let spread = self.square - self.sum.iter().map(|s| s * s).sum::<f32>() / WINDOW as f32;
-        (2.0 * self.best().1 - spread) / power()
+        (2.0 * self.best().1 - spread) / POWER
     }
 }
 
-/// Steps scored, a whole number of windows.
+fn facing(angle: &[Lanes; LINKS], l: usize) -> f32 {
+    angle.iter().map(|a| a[l]).sum::<f32>() / LINKS as f32
+}
+
+/// Turns a minute per radian turned in a stretch.
+const PER_MINUTE: f32 = 60.0 / TAU / (STRETCH as f32 * DT);
+
+/// Turns a minute over a stretch.
+fn turns(from: &Lanes, angle: &[Lanes; LINKS]) -> Lanes {
+    std::array::from_fn(|l| (facing(angle, l) - from[l]) * PER_MINUTE)
+}
+
+/// Price of a squared radian turned wrong in one window of one dish.
+fn per_turn(n: f32) -> f32 {
+    let full = STEER * WINDOW as f32 * DT;
+    WINDOW as f32 / n / (LANES - BARE) as f32 / (full * full)
+}
+
+/// Radians a real worm would turn over the coming window.
+fn wanted(center: &[Lanes; 2], angle: &[Lanes; LINKS], d: &Dish<LANES, 1>, l: usize) -> Option<f32> {
+    let (dx, dy) = (d.salt[0].x[l] - center[0][l], d.salt[0].y[l] - center[1][l]);
+    let far = dx.hypot(dy);
+    let (s, c) = facing(angle, l).sin_cos();
+    (!bare(l) && far > THERE).then(|| STEER * WINDOW as f32 * DT * (c * dy - s * dx) / far)
+}
+
+/// Steps scored, a whole number of stretches.
 pub(crate) fn scored(steps: usize) -> std::ops::Range<usize> {
     let first = (SETTLE / DT) as usize;
-    first..first + (steps - first) / WINDOW * WINDOW
+    first..first + (steps - first) / STRETCH * STRETCH
 }
 
 pub fn live(b: &Brain, set: &Setup, seconds: f32) -> Score {
@@ -169,12 +222,33 @@ pub fn live(b: &Brain, set: &Setup, seconds: f32) -> Score {
     let n = span.len() as f32;
     let mut fits = [Fit::new(); LANES];
     let mut out = Score::default();
-    let mut kink = [[0.0f32; BARE]; JOINTS];
+    let mut kink = [[0.0f32; LANES]; JOINTS];
     let late = (LATE * seconds / DT) as usize;
+    let mut from = [0.0f32; LANES];
+    let mut plan = [(None, 0.0f32); LANES];
     for k in 0..steps {
         w.step(b, d);
         if span.contains(&k) {
             let at = k - span.start;
+            if at % WINDOW == 0 {
+                plan = std::array::from_fn(|l| (wanted(&w.body.center, &w.body.angle, d, l), facing(&w.body.angle, l)));
+            }
+            if (at + 1) % WINDOW == 0 {
+                for l in 0..LANES {
+                    if let (Some(want), was) = plan[l] {
+                        out.steer -= (facing(&w.body.angle, l) - was - want).powi(2) * per_turn(n);
+                    }
+                }
+            }
+            if at % STRETCH == 0 {
+                from = std::array::from_fn(|l| facing(&w.body.angle, l));
+            }
+            if (at + 1) % STRETCH == 0 {
+                let turns = turns(&from, &w.body.angle);
+                let share = STRETCH as f32 / n;
+                out.straight -= share * (0..LANES).filter(|&l| bare(l)).map(|l| dizzy(turns[l])).sum::<f32>() / BARE as f32;
+                out.straight -= share * (0..PAIR).map(|l| dizzy(0.5 * (turns[l] + turns[l + PAIR]))).sum::<f32>() / PAIR as f32;
+            }
             for l in 0..LANES {
                 fits[l].add(at, &w.body.curvature, l);
                 out.speed += w.body.speed[l] / n / LANES as f32;
@@ -184,20 +258,19 @@ pub fn live(b: &Brain, set: &Setup, seconds: f32) -> Score {
                 fits = [Fit::new(); LANES];
             }
             for j in 0..JOINTS {
-                for l in 0..BARE {
-                    kink[j][l] += w.body.curvature[j][l] / n;
+                for l in (0..LANES).filter(|&l| bare(l)) {
+                    kink[j][l] += w.body.curvature[j][l] / BEND[j] / n;
                 }
             }
         }
         if k >= late {
-            for l in BARE..LANES {
+            for l in (0..LANES).filter(|&l| !bare(l)) {
                 let far = (w.body.center[0][l] - d.salt[0].x[l]).hypot(w.body.center[1][l] - d.salt[0].y[l]);
                 out.salt += (1.0 - far / set.start[l]).max(-1.0) / ((steps - late) * (LANES - BARE)) as f32;
             }
         }
     }
-    let scale = power() / WINDOW as f32 * BARE as f32;
-    out.straight = -kink.as_flattened().iter().map(|k| k * k).sum::<f32>() / scale;
+    out.straight -= KINK * 2.0 * kink.as_flattened().iter().map(|k| k * k).sum::<f32>() / (JOINTS * BARE) as f32;
     out
 }
 

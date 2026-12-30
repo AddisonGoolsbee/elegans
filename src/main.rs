@@ -44,7 +44,7 @@ enum Cmd {
         from: Option<PathBuf>,
         #[arg(long, default_value_t = 500)]
         gens: usize,
-        /// Dishes per step, each lived twice
+        /// Batches of 16 dishes per step
         #[arg(long, default_value_t = 2)]
         dishes: usize,
         #[arg(long, default_value_t = 0.02)]

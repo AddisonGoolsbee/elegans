@@ -28,7 +28,7 @@ fn a_copy_lives_the_same_life() {
     };
     let (a, b) = (life(s), life(twin));
     assert!(a == b);
-    stage_poke(twin, 0);
+    stage_drive(twin, 5, 6.0);
     assert!(life(s) != life(twin));
     unsafe { stage_free(twin) };
 }

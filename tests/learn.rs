@@ -1,19 +1,20 @@
 use worm::brain::Anatomy;
 use worm::evolve::Genome;
-use worm::life::learn::{Aim, mirror, study};
-use worm::life::{LANES, Score, TERMS, live, setup};
+use worm::life::learn::{Aim, study};
+use worm::life::{Score, TERMS, live, setup};
 use worm::rng::Mt;
 
-const SECONDS: f32 = 12.0;
+const SECONDS: f32 = 14.0;
+const NUDGE: f32 = 3e-4;
 
 #[test]
 fn slopes_match_small_changes() {
     let a = Anatomy::load();
-    let mut g = Genome::read(&a, "models/seed.json".as_ref()).genes;
+    let mut g = Genome::read(&a, "models/worm.json".as_ref()).genes;
     // Tiring has a corner at zero.
-    a.sections().iter().filter(|s| s.0 == "fatigue").for_each(|s| g[s.1.clone()].fill(0.5));
+    a.sections().iter().filter(|s| s.0 == "fatigue").for_each(|s| g[s.1.clone()].iter_mut().for_each(|x| *x = x.max(0.05)));
     let set = setup(3);
-    for (name, nudge) in [("shape", 1e-3), ("straight", 1e-3), ("salt", 1e-3)] {
+    for name in ["shape", "straight", "salt"] {
         let term = Score::names().iter().position(|n| *n == name).unwrap();
         let price: [f32; TERMS] = std::array::from_fn(|i| if i == term { 1.0 } else { 0.0 });
         let slopes = study(&a, &g, &set, SECONDS, &Aim { price, keep: 1.0 });
@@ -23,10 +24,10 @@ fn slopes_match_small_changes() {
             let mut r = Mt::new(seed);
             let e: Vec<f32> = g.iter().map(|_| r.normal() as f32).collect();
             let at = |s: f32| {
-                let x: Vec<f32> = g.iter().zip(&e).map(|(g, e)| g + s * nudge * e).collect();
+                let x: Vec<f32> = g.iter().zip(&e).map(|(g, e)| g + s * NUDGE * e).collect();
                 live(&a.compile(&x), &set, SECONDS).values()[term]
             };
-            let measured = (at(1.0) - at(-1.0)) / (2.0 * nudge);
+            let measured = (at(1.0) - at(-1.0)) / (2.0 * NUDGE);
             let told: f32 = slope.iter().zip(&e).map(|(s, e)| s * e).sum();
             off += (measured - told).powi(2);
             size += measured * measured;
@@ -34,15 +35,5 @@ fn slopes_match_small_changes() {
         let miss = (off / size).sqrt();
         println!("{name} misses by {miss:.3}");
         assert!(miss < 0.15, "{name}: {miss}");
-    }
-}
-
-#[test]
-fn mirroring_twice_changes_nothing() {
-    let s = setup(5);
-    let t = mirror(&mirror(&s));
-    for l in 0..LANES {
-        assert!((s.dish.salt[0].x[l] - t.dish.salt[0].x[l]).abs() < 1e-4);
-        assert!((s.dish.salt[0].y[l] - t.dish.salt[0].y[l]).abs() < 1e-4);
     }
 }

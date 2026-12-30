@@ -20,6 +20,7 @@ const [T, { brainView, girth }, { dishView }, wasm, brain, shape, info] = await 
 ]);
 
 const W = wasm.instance.exports, stage = W.stage_new((Math.random() * 2 ** 31) | 0);
+const awake = (k) => W.sense_awake(k) === 1;
 const neurons = brain.neurons.map((n) => ({ ...n, name: n.name.replace(/\/\d/, "") }));
 const N = neurons.length, M = brain.muscles.length, LINKS = 25, SENSES = 19, DT = 0.01;
 const parts = [["base", 4], ["body", 2 * (LINKS + 1)], ["bend", LINKS - 1], ["fire", N], ["muscle", M], ["sense", SENSES], ["chem", info.chemicals.length], ["organ", 3]];
@@ -104,13 +105,17 @@ function reach(x, y) {
   return part;
 }
 $("dish").onclick = (e) => {
-  const p = dish.where(e), part = reach(...p);
+  const p = dish.where(e), part = pokes ? reach(...p) : -1;
   part < 0 ? drop(+document.querySelector("[name=tool]:checked").value, ...p) : touch(part, p);
 };
-$("dish").onpointermove = (e) => $("dish").classList.toggle("near", reach(...dish.where(e)) >= 0);
+$("dish").onpointermove = (e) => $("dish").classList.toggle("near", pokes && reach(...dish.where(e)) >= 0);
+// Only what this worm can sense
+for (const [k, kind] of [[2, 0], [0, 1], [5, 2]]) if (!awake(k)) document.querySelector(`[name=tool][value="${kind}"]`).parentElement.remove();
+document.querySelector("[name=tool]").checked = true;
+const pokes = awake(11);
+if (!pokes) { $("head").remove(); $("tail").remove(); $("hint").textContent = "Click the dish to drop salt."; }
 $("clear").onclick = () => { W.stage_clear(stage); marks.length = 0; };
-$("head").onclick = () => touch(0);
-$("tail").onclick = () => touch(1);
+if (pokes) { $("head").onclick = () => touch(0); $("tail").onclick = () => touch(1); }
 const pause = (on) => { paused = on; $("pause").setAttribute("aria-pressed", on); $("pause").textContent = on ? "Play" : "Pause"; };
 $("pause").onclick = () => pause(!paused);
 $("speed").onclick = () => { speed = { 1: 5, 5: 25, 25: 1 }[speed]; $("speed").textContent = speed + "x"; };
@@ -151,7 +156,7 @@ $("brain").addEventListener("pointerleave", () => (hover = -1));
 addEventListener("keydown", (e) => { if (e.key === "Escape") choose(-1); });
 
 // Words
-const NOTICE = [[0, "ASEL", "tastes more salt"], [1, "ASER", "tastes less salt"], [2, "AWAL", "smells more food"], [3, "AWCL", "smells less food"], [5, "ASHL", "smells repellent"], [10, "FLPL", "nose bumped something"], [11, "ALML", "feels a touch"], [12, "PLML", "feels a touch"], [13, "CEPDL", "feels food underfoot"]].map(([k, n, text]) => ({ k, i: index.get(n), text }));
+const NOTICE = [[0, "ASEL", "tastes more salt"], [1, "ASER", "tastes less salt"], [2, "AWAL", "smells more food"], [3, "AWCL", "smells less food"], [5, "ASHL", "smells repellent"], [10, "FLPL", "nose bumped something"], [11, "ALML", "feels a touch"], [12, "PLML", "feels a touch"], [13, "CEPDL", "feels food underfoot"]].filter(([k]) => awake(k)).map(([k, n, text]) => ({ k, i: index.get(n), text }));
 const SAY = { 0: "The taste of salt is getting stronger.", 1: "The taste of salt is fading.", 2: "The smell of food is getting stronger.", 3: "The smell of food is fading.", 5: "It smells repellent." };
 function words(o) {
   const v = Math.abs(pace), doing = pace < -0.04 ? `Backing up at ${v.toFixed(2)} mm/s.` : v < 0.04 ? "Barely moving." : `Crawling at ${v.toFixed(2)} mm/s.`;
@@ -163,11 +168,11 @@ function words(o) {
     }
     told = null;
   }
-  if (felt[13] > 0.3) return `${o.organ[0] > 0.2 ? "Eating." : "On food, not eating."} ${doing}`;
-  const k = [2, 3, 0, 1, 5].reduce((a, b) => (felt[b] > felt[a] ? b : a));
+  if (awake(13) && felt[13] > 0.3) return `${o.organ[0] > 0.2 ? "Eating." : "On food, not eating."} ${doing}`;
+  const k = [0, 1, 2, 3, 5].filter(awake).reduce((a, b) => (felt[b] > felt[a] ? b : a));
   const gone = (k === 1 && !marks.some((m) => m.kind === 1)) || (k === 3 && !marks.some((m) => m.kind === 0));
   if (gone && felt[k] > 0.12) return `${doing} It notices the ${k === 1 ? "salt" : "food"} is gone.`;
-  return `${doing} ${felt[k] > 0.12 ? SAY[k] : "Nothing to smell or taste here."}`;
+  return `${doing} ${felt[k] > 0.12 ? SAY[k] : `Nothing to ${awake(2) ? "smell or " : ""}taste here.`}`;
 }
 
 // Run
@@ -194,7 +199,7 @@ function advance(steps) {
 advance(2000);
 {
   const { body } = look(), t = Math.atan2(body[1] - body[25], body[0] - body[24]) + 0.9;
-  drop(0, body[0] + 2.2 * Math.cos(t), body[1] + 2.2 * Math.sin(t));
+  drop(awake(2) ? 0 : 1, body[0] + 2.2 * Math.cos(t), body[1] + 2.2 * Math.sin(t));
 }
 function frame(t) {
   const dt = Math.min((t - was) / 1000, 0.1);
@@ -219,10 +224,10 @@ function showLab(L) {
   const add = (what, sim, real, ok) => rows.push(`<tr><td>${what}</td><td class="${ok ? "" : "off"}">${sim}</td><td>${real}</td></tr>`);
   const n = L.normal, skill = (name) => { const s = L.senses.find((s) => s.skill === name), ok = s.with > 0.3 && s.with > 3 * Math.max(0, s.without); return [ok ? "yes" : "no", "yes", ok]; };
   const inside = (v, a, b) => Math.round(v * 100) / 100 >= a && Math.round(v * 100) / 100 <= b;
-  add("Finds food by smell", ...skill("Finding food"));
+  if (awake(2)) add("Finds food by smell", ...skill("Finding food"));
   add("Finds salt by taste", ...skill("Finding salt"));
-  add("Crawling speed, mm/s", n.forward.toFixed(2), "0.17 to 0.24", inside(n.forward, 0.17, 0.24));
-  add("Strides per second", n.hz.toFixed(2), "0.26 to 0.36", inside(n.hz, 0.26, 0.36));
+  add("Crawling speed, mm/s", n.forward.toFixed(2), "0.16 to 0.31", inside(n.forward, 0.16, 0.31));
+  add("Strides per second", n.hz.toFixed(2), "0.41 to 0.70", inside(n.hz, 0.41, 0.7));
   add("Strides per second in water", L.water.hz.toFixed(1), "about 2", L.water.hz > 1.5);
   add("Time spent backing up", share(n.reverse_share), "16%", inside(n.reverse_share, 0.1, 0.22));
   for (const a of L.ablations) add(`Speed after killing ${a.class}`, pc(a.simulated[1]), pc(a.real[1]), Math.abs(a.simulated[1] - a.real[1]) < 0.1);
