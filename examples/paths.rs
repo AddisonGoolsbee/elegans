@@ -11,10 +11,10 @@ fn main() {
         for k in 0..12000 {
             w.step(&b, &s.dish);
             if k % 20 == 0 {
-                (0..LANES).filter(|&l| !bare(l)).for_each(|l| p[l].push([w.body.center[0][l], w.body.center[1][l]]));
+                (0..LANES).filter(|&l| s.task(l) == Task::Salt).for_each(|l| p[l].push([w.body.center[0][l], w.body.center[1][l]]));
             }
         }
-        (0..LANES).filter(|&l| !bare(l)).for_each(|l| out.push((s.dish.salt[0].x[l], s.dish.salt[0].y[l], s.heading[l], std::mem::take(&mut p[l]))));
+        (0..LANES).filter(|&l| s.task(l) == Task::Salt).for_each(|l| out.push((s.dish.salt[0].x[l], s.dish.salt[0].y[l], s.heading[l], std::mem::take(&mut p[l]))));
     }
     println!("{}", serde_json::to_string(&out).unwrap());
 }

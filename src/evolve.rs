@@ -2,7 +2,7 @@
 //! ones that did better. `learn` runs lives backwards to get the slope along every gene at once.
 use crate::brain::Anatomy;
 use crate::life::learn::{Aim, prices, study};
-use crate::life::{PAIR, Score, TERMS, live, setup};
+use crate::life::{Lesson, PAIR, Score, lesson, TERMS, live, setup};
 use crate::rng::Mt;
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -78,10 +78,10 @@ pub struct Plan {
     pub seed: u32,
 }
 
-pub fn examine(a: &Anatomy, genes: &[f32], seeds: std::ops::Range<u32>, seconds: f32) -> Score {
+pub fn examine(a: &Anatomy, genes: &[f32], on: Lesson, seeds: std::ops::Range<u32>, seconds: f32) -> Score {
     let b = a.compile(genes);
     let n = seeds.len() as f32;
-    let all: Vec<[f32; TERMS]> = seeds.into_par_iter().map(|s| live(&b, &setup(s), seconds).values()).collect();
+    let all: Vec<[f32; TERMS]> = seeds.into_par_iter().map(|s| live(&b, &lesson(s, on), seconds).values()).collect();
     let mut sum = [0.0; TERMS];
     all.iter().for_each(|v| (0..TERMS).for_each(|i| sum[i] += v[i] / n));
     Score::from_values(sum)
@@ -115,8 +115,8 @@ impl Climb {
     }
 }
 
-fn report(a: &Anatomy, from: &mut Genome, seconds: f32, clock: std::time::Instant, out: &Path) {
-    let s = examine(a, &from.genes, 1_000_000..1_000_016, seconds);
+fn report(a: &Anatomy, from: &mut Genome, on: Lesson, seconds: f32, clock: std::time::Instant, out: &Path) {
+    let s = examine(a, &from.genes, on, 1_000_000..1_000_016, seconds);
     let parts: Vec<String> = Score::names().iter().zip(s.values()).map(|(n, v)| format!("{n} {v:.2}")).collect();
     println!(
         "gen {:4}  {:5.0}s  total {:.2}  {}",
@@ -162,7 +162,7 @@ pub fn evolve(a: &Anatomy, mut from: Genome, plan: &Plan, out: &Path) -> Genome 
         climb.step(a, &mut from.genes, &slope, g);
         from.generation += 1;
         if g % 20 == 0 || g == plan.gens {
-            report(a, &mut from, plan.seconds, clock, out);
+            report(a, &mut from, Lesson::All, plan.seconds, clock, out);
         }
     }
     from
@@ -180,6 +180,7 @@ pub struct Course {
     pub clip: f32,
     /// Weight of finding salt next to crawling well.
     pub seeking: f32,
+    pub lesson: Lesson,
     pub seed: u32,
 }
 
@@ -195,7 +196,7 @@ pub fn learn(a: &Anatomy, mut from: Genome, plan: &Course, out: &Path) -> Genome
         let slopes: Vec<Vec<f32>> = seeds
             .par_iter()
             .map(|&s| {
-                let each = study(a, &from.genes, &setup(s), plan.seconds, &aim);
+                let each = study(a, &from.genes, &lesson(s, plan.lesson), plan.seconds, &aim);
                 // Averaged over a dish and its mirror image, a bias to one side gains nothing.
                 let both: Vec<[f32; PAIR]> = (0..n)
                     .map(|i| std::array::from_fn(|l| a.scale[i] * (each[i][l] + each[i][l + PAIR])))
@@ -213,7 +214,7 @@ pub fn learn(a: &Anatomy, mut from: Genome, plan: &Course, out: &Path) -> Genome
         from.generation += 1;
         if (clock.elapsed() - saved).as_secs() >= 45 || g == plan.gens {
             saved = clock.elapsed();
-            report(a, &mut from, plan.seconds, clock, out);
+            report(a, &mut from, plan.lesson, plan.seconds, clock, out);
         }
     }
     from

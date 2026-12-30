@@ -81,13 +81,14 @@ pub struct Aim {
 /// Slope of the priced score along each gene, for each worm.
 pub fn study(a: &Anatomy, genes: &[f32], set: &Setup, seconds: f32, aim: &Aim) -> Vec<Lanes> {
     let b = &a.compile(genes);
-    let d = &set.dish;
-    let mut w = Worm::new([0.0; LANES], [0.0; LANES], set.heading, d, set.seed);
+    let mut d = set.dish.clone();
+    let mut w = Worm::new([0.0; LANES], [0.0; LANES], set.heading, &d, set.seed);
     let steps = (seconds / DT) as usize;
     let mut shots = Vec::with_capacity(steps + 1);
     shots.push(Shot::of(&w));
-    for _ in 0..steps {
-        w.step(b, d);
+    for k in 0..steps {
+        d.repellent[0].peak = set.dose(k);
+        w.step(b, &d);
         shots.push(Shot::of(&w));
     }
     let far = shots.iter().flat_map(|s| (0..LANES).map(|l| s.center[0][l].hypot(s.center[1][l]))).fold(0.0, f32::max);
@@ -110,14 +111,14 @@ fn rewind(b: &Brain, shots: &[Shot], set: &Setup, aim: &Aim, slopes: &mut Slopes
     let z = [0.0f32; LANES];
     let d = &set.dish;
     let stiff = joint_stiffness();
-    let [shape, straight, salt, steer, _] = aim.price;
+    let [shape, straight, salt, steer, back, _] = aim.price;
 
     let fits: Vec<[(f32, Fit); LANES]> = span
         .clone()
         .step_by(WINDOW)
         .map(|first| {
             std::array::from_fn(|l| {
-                let mut f = Fit::new();
+                let mut f = Fit::new(set.way(l, (first - span.start) / WINDOW).unwrap_or(Way::Ahead));
                 (0..WINDOW).for_each(|k| f.add(k, &shots[first + k + 1].curvature, l));
                 (f.best().0, f)
             })
@@ -127,8 +128,8 @@ fn rewind(b: &Brain, shots: &[Shot], set: &Setup, aim: &Aim, slopes: &mut Slopes
         std::array::from_fn(|l| fits.iter().map(|f| f[l].1.sum[j]).sum::<f32>() / n)
     });
     let late = (LATE * steps as f32) as usize;
-    let on_shape = 2.0 * shape * WINDOW as f32 / n / LANES as f32 / POWER;
-    let on_kink = 4.0 * KINK * straight / n / (JOINTS * BARE) as f32;
+    let asked = set.asked(span.len() / WINDOW);
+    let on_kink = 4.0 * KINK * straight / n / JOINTS as f32 / set.count(Task::Bare);
     let on_turn: Vec<Lanes> = span
         .clone()
         .step_by(STRETCH)
@@ -137,8 +138,8 @@ fn rewind(b: &Brain, shots: &[Shot], set: &Setup, aim: &Aim, slopes: &mut Slopes
             let turns = turns(&from, &shots[first + STRETCH].angle);
             std::array::from_fn(|l| {
                 let slope = |x: f32| x / x.hypot(1.0);
-                let both = 0.5 * slope(0.5 * (turns[l] + turns[(l + PAIR) % LANES])) / PAIR as f32;
-                let alone = if bare(l) { slope(turns[l]) / BARE as f32 } else { 0.0 };
+                let both = if set.task(l) == Task::Drop { 0.0 } else { 0.5 } * slope(0.5 * (turns[l] + turns[(l + PAIR) % LANES])) / PAIR as f32;
+                let alone = if set.task(l) == Task::Bare { slope(turns[l]) / set.count(Task::Bare) } else { 0.0 };
                 straight * PER_MINUTE * STRETCH as f32 / n * (both + alone)
             })
         })
@@ -149,13 +150,13 @@ fn rewind(b: &Brain, shots: &[Shot], set: &Setup, aim: &Aim, slopes: &mut Slopes
         .map(|first| {
             let (was, now) = (&shots[first + 1], &shots[first + WINDOW]);
             std::array::from_fn(|l| {
-                wanted(&was.center, &was.angle, d, l).map_or(0.0, |want| {
-                    2.0 * steer * (facing(&now.angle, l) - facing(&was.angle, l) - want) * per_turn(n)
+                wanted(&was.center, &was.angle, set, l).map_or(0.0, |want| {
+                    2.0 * steer * (facing(&now.angle, l) - facing(&was.angle, l) - want) * per_turn(n, set)
                 })
             })
         })
         .collect();
-    let on_goal = salt / ((steps - late) * (LANES - BARE)) as f32;
+    let on_goal = salt / (steps - late) as f32 / set.count(Task::Salt);
 
     let mut mind = Want::<LANES>::default();
     let mut body = body::Want { angle: [z; LINKS], center: [z; 2] };
@@ -167,10 +168,12 @@ fn rewind(b: &Brain, shots: &[Shot], set: &Setup, aim: &Aim, slopes: &mut Slopes
             let at = k - span.start;
             for l in 0..LANES {
                 let (start, fit) = &fits[at / WINDOW][l];
+                let (real_bend, phase) = fit.way.real();
+                let price = 2.0 / POWER * set.way(l, at / WINDOW).map_or(0.0, |w| if w == Way::Ahead { shape / asked[0] } else { back / asked[1] });
                 for j in 0..JOINTS {
-                    let real = (angle(at) + start + PHASE[j]).cos();
-                    bend[j][l] = on_shape * (real + fit.mean(j) - now.curvature[j][l] / BEND[j]) / BEND[j];
-                    if bare(l) {
+                    let real = (angle(at) + start + phase[j]).cos();
+                    bend[j][l] = price * (real + fit.mean(j) - now.curvature[j][l] / real_bend[j]) / real_bend[j];
+                    if set.task(l) == Task::Bare {
                         bend[j][l] -= on_kink * kink[j][l] / BEND[j];
                     }
                 }
@@ -201,7 +204,7 @@ fn rewind(b: &Brain, shots: &[Shot], set: &Setup, aim: &Aim, slopes: &mut Slopes
             }
         }
         if k >= late {
-            for l in (0..LANES).filter(|&l| !bare(l)) {
+            for l in set.lanes(Task::Salt) {
                 let (dx, dy) = (d.salt[0].x[l] - now.center[0][l], d.salt[0].y[l] - now.center[1][l]);
                 let r = dx.hypot(dy).max(1e-3);
                 if r < 2.0 * set.start[l] {

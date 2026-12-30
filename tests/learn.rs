@@ -5,7 +5,7 @@ use worm::life::{Score, TERMS, live, setup};
 use worm::rng::Mt;
 
 const SECONDS: f32 = 14.0;
-const NUDGE: f32 = 3e-4;
+const NUDGES: [f32; 4] = [1.5e-4, 2e-4, 2.5e-4, 3e-4];
 
 #[test]
 fn slopes_match_small_changes() {
@@ -14,7 +14,7 @@ fn slopes_match_small_changes() {
     // Tiring has a corner at zero.
     a.sections().iter().filter(|s| s.0 == "fatigue").for_each(|s| g[s.1.clone()].iter_mut().for_each(|x| *x = x.max(0.05)));
     let set = setup(3);
-    for name in ["shape", "straight", "salt"] {
+    for name in ["shape", "straight", "salt", "back"] {
         let term = Score::names().iter().position(|n| *n == name).unwrap();
         let price: [f32; TERMS] = std::array::from_fn(|i| if i == term { 1.0 } else { 0.0 });
         let slopes = study(&a, &g, &set, SECONDS, &Aim { price, keep: 1.0 });
@@ -24,10 +24,11 @@ fn slopes_match_small_changes() {
             let mut r = Mt::new(seed);
             let e: Vec<f32> = g.iter().map(|_| r.normal() as f32).collect();
             let at = |s: f32| {
-                let x: Vec<f32> = g.iter().zip(&e).map(|(g, e)| g + s * NUDGE * e).collect();
+                let x: Vec<f32> = g.iter().zip(&e).map(|(g, e)| g + s * e).collect();
                 live(&a.compile(&x), &set, SECONDS).values()[term]
             };
-            let measured = (at(1.0) - at(-1.0)) / (2.0 * NUDGE);
+            // Several step sizes, because rounding swamps the small ones and curvature the large.
+            let measured = NUDGES.map(|n| (at(n) - at(-n)) / (2.0 * n)).iter().sum::<f32>() / NUDGES.len() as f32;
             let told: f32 = slope.iter().zip(&e).map(|(s, e)| s * e).sum();
             off += (measured - told).powi(2);
             size += measured * measured;

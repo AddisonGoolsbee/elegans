@@ -1,4 +1,5 @@
-//! A life in 16 dishes: what a genome is scored on. For now only crawling and finding salt. Each
+//! A life in 16 dishes: what a genome is scored on. For now crawling, finding salt and backing
+//! away from repellent. Each
 //! other skill comes back once the ones before it hold up.
 use crate::body::{AGAR, JOINTS, LINKS, WATER};
 use crate::brain::{Brain, DT};
@@ -17,11 +18,47 @@ type Lanes = F<LANES>;
 /// Dishes come in mirrored pairs, this many lanes apart. A worm that steers turns opposite ways in the
 /// two, and one that merely curls turns the same way in both.
 pub const PAIR: usize = LANES / 2;
-/// Whether a dish has nothing in it. The rest have salt.
-pub fn bare(l: usize) -> bool {
-    l % PAIR < 2
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Task {
+    Bare,
+    Salt,
+    /// A drop of repellent on the nose now and then.
+    Drop,
 }
-const BARE: usize = 4;
+
+/// What a batch of dishes teaches. Later lessons fail without the earlier ones.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(clap::ValueEnum))]
+pub enum Lesson {
+    /// Crawl forward on a bare plate, and backward in repellent that never ends.
+    Gaits,
+    /// Change between the two as repellent comes and goes.
+    Switch,
+    /// Find salt too, with drops that last as long as the backing up.
+    Hold,
+    /// The same with brief drops. What brains are scored on.
+    All,
+}
+
+impl Lesson {
+    fn tasks(self) -> [Task; PAIR] {
+        use Task::*;
+        match self {
+            Lesson::Gaits => [Bare, Bare, Bare, Bare, Drop, Drop, Drop, Drop],
+            Lesson::Switch => [Bare, Bare, Drop, Drop, Drop, Drop, Drop, Drop],
+            Lesson::Hold | Lesson::All => [Bare, Bare, Salt, Salt, Salt, Drop, Drop, Drop],
+        }
+    }
+
+    /// Windows of backing up a drop should cause.
+    fn backs(self) -> usize {
+        match self {
+            Lesson::Gaits => usize::MAX,
+            Lesson::Switch => 2,
+            Lesson::Hold | Lesson::All => 1,
+        }
+    }
+}
 
 /// The crawl of 12 wild-type worms filmed off food, as measured by `data/crawl.py`: how far each
 /// joint bends per body length, head to tail, and where it is in the stride, in radians.
@@ -33,6 +70,15 @@ pub const PHASE: [f32; JOINTS] = [
     4.35, 3.97, 3.45, 3.02, 2.58, 2.21, 1.82, 1.45, 1.09, 0.76, 0.43, 0.0, -0.46, -0.89, -1.35, -1.78, -2.15, -2.54,
     -2.96, -3.39, -3.84, -4.21, -4.66, -4.86,
 ];
+/// The same for 40 reversals longer than 2.5 s by 12 worms. The wave runs tail to head.
+pub const BACK_BEND: [f32; JOINTS] = [
+    6.5, 7.1, 6.8, 6.4, 6.3, 6.4, 6.6, 6.6, 6.9, 6.9, 7.0, 7.0, 6.9, 6.8, 6.8, 7.1, 7.2, 7.1, 7.3, 7.6, 7.5, 7.6,
+    8.4, 6.9,
+];
+pub const BACK_PHASE: [f32; JOINTS] = [
+    -3.31, -3.16, -2.89, -2.8, -2.57, -2.26, -1.84, -1.44, -1.03, -0.73, -0.37, 0.0, 0.37, 0.79, 1.25, 1.62, 1.93,
+    2.3, 2.58, 2.86, 3.17, 3.57, 3.94, 4.21,
+];
 /// Strides per second.
 pub const STRIDE: f32 = 0.55;
 /// The crawl is compared over two strides at a time, free to start anywhere in the stride.
@@ -40,6 +86,7 @@ const WINDOW: usize = (2.0 / STRIDE / DT) as usize;
 /// Turning is charged over stretches this long, so an early spin can't make up for later circling.
 const STRETCH: usize = 3 * WINDOW;
 const SETTLE: f32 = 2.0;
+const SETTLE_STEPS: usize = (SETTLE / DT) as usize;
 /// Share of a life after which being near the salt counts.
 const LATE: f32 = 0.5;
 
@@ -49,7 +96,7 @@ const STEER: f32 = 0.14;
 /// Closer to the salt than this there is nothing to steer for, mm.
 const THERE: f32 = 0.7;
 
-pub const TERMS: usize = 5;
+pub const TERMS: usize = 6;
 
 /// Means over the dishes each applies to.
 #[derive(Clone, Copy, Default, Debug)]
@@ -62,25 +109,27 @@ pub struct Score {
     pub salt: f32,
     /// 0 for turning toward the salt as real worms do, -0.5 for never turning.
     pub steer: f32,
+    /// Like `shape`, for the real way of backing up just after a drop of repellent.
+    pub back: f32,
     /// Body lengths per second, headward. Not trained on. Real worms made 0.232.
     pub speed: f32,
 }
 
 impl Score {
     pub fn total(&self, seeking: f32) -> f32 {
-        8.0 * self.shape + self.straight + seeking * (self.salt + 4.0 * self.steer)
+        8.0 * self.shape + 8.0 * self.back + self.straight + seeking * (self.salt + 4.0 * self.steer)
     }
 
     pub fn names() -> [&'static str; TERMS] {
-        ["shape", "straight", "salt", "steer", "speed"]
+        ["shape", "straight", "salt", "steer", "back", "speed"]
     }
 
     pub fn values(&self) -> [f32; TERMS] {
-        [self.shape, self.straight, self.salt, self.steer, self.speed]
+        [self.shape, self.straight, self.salt, self.steer, self.back, self.speed]
     }
 
-    pub fn from_values([shape, straight, salt, steer, speed]: [f32; TERMS]) -> Self {
-        Self { shape, straight, salt, steer, speed }
+    pub fn from_values([shape, straight, salt, steer, back, speed]: [f32; TERMS]) -> Self {
+        Self { shape, straight, salt, steer, back, speed }
     }
 }
 
@@ -88,15 +137,23 @@ pub struct Setup {
     pub dish: Dish<LANES, 1>,
     pub heading: Lanes,
     pub start: Lanes,
+    pub lesson: Lesson,
+    /// How strong each drop of repellent is, how many steps it stays, and which window the first is in.
+    drop: [(f32, usize, usize); LANES],
     seed: u32,
 }
 
 pub fn setup(seed: u32) -> Setup {
+    lesson(seed, Lesson::All)
+}
+
+pub fn lesson(seed: u32, lesson: Lesson) -> Setup {
     let mut r = Mt::new(seed);
     let mut u = |lo: f32, hi: f32| lo + (hi - lo) * r.uniform() as f32;
     let mut dish = Dish::blank();
     let mut heading = [0.0; LANES];
     let mut start = [1.0; LANES];
+    let mut drop = [(0.0, 0, 0); LANES];
     for l in 0..PAIR {
         // Plates differ: wetter or drier, softer or firmer.
         let grip = u(-1.0, 1.0).exp();
@@ -104,11 +161,23 @@ pub fn setup(seed: u32) -> Setup {
         let ahead = u(0.0, TAU);
         let (side, sigma) = (u(0.0, TAU), u(1.8, 3.5));
         let (far, peak) = (sigma * u(0.8, 1.8), u(20.0, 100.0));
+        let drops = (u(0.3, 1.0), u(50.0, 150.0) as usize, u(1.0, 4.0) as usize);
+        let drops = match lesson {
+            Lesson::Gaits => (drops.0, usize::MAX, 0),
+            Lesson::Switch | Lesson::Hold => (drops.0, DELAY + lesson.backs() * WINDOW, drops.2),
+            Lesson::All => drops,
+        };
+        let task = lesson.tasks()[l];
         for (l, side) in [(l, side), (l + PAIR, -side)] {
             dish.drag[0][l] *= grip;
             dish.drag[1][l] *= slip;
             heading[l] = ahead;
-            if !bare(l) {
+            if task == Task::Drop {
+                drop[l] = drops;
+                // The same everywhere, so it reaches the nose wherever the worm has crawled to.
+                dish.repellent[0].tight[l] = 0.0;
+            }
+            if task == Task::Salt {
                 start[l] = far;
                 let b = &mut dish.salt[0];
                 b.x[l] = far * (ahead + side).cos();
@@ -118,13 +187,86 @@ pub fn setup(seed: u32) -> Setup {
             }
         }
     }
-    Setup { dish, heading, start, seed }
+    Setup { dish, heading, start, lesson, drop, seed }
+}
+
+/// Windows of crawling on after a drop, the first of them to change over.
+const AFTER: usize = 3;
+/// Steps from a drop to the backing up it should cause.
+const DELAY: usize = 50;
+
+impl Setup {
+    pub fn task(&self, l: usize) -> Task {
+        self.lesson.tasks()[l % PAIR]
+    }
+
+    fn lanes(&self, t: Task) -> impl Iterator<Item = usize> + '_ {
+        (0..LANES).filter(move |&l| self.task(l) == t)
+    }
+
+    /// Dishes with that task, at least 1 so it can divide.
+    fn count(&self, t: Task) -> f32 {
+        self.lanes(t).count().max(1) as f32
+    }
+
+    /// Windows from one drop to the next.
+    fn every(&self) -> usize {
+        self.lesson.backs().saturating_add(AFTER)
+    }
+
+    /// What the worm should be doing in a window: crawl, back up, or either while it changes over.
+    fn way(&self, l: usize, window: usize) -> Option<Way> {
+        let first = self.drop[l].2;
+        if self.task(l) != Task::Drop || window < first {
+            return Some(Way::Ahead);
+        }
+        match (window - first) % self.every() {
+            w if w < self.lesson.backs() => Some(Way::Back),
+            w if w == self.lesson.backs() => None,
+            _ => Some(Way::Ahead),
+        }
+    }
+
+    /// Repellent on the nose at a step.
+    pub(crate) fn dose(&self, k: usize) -> Lanes {
+        std::array::from_fn(|l| {
+            let (strong, long, first) = self.drop[l];
+            if long == usize::MAX {
+                return strong;
+            }
+            let since = (k + DELAY).checked_sub(SETTLE_STEPS + first * WINDOW);
+            if since.is_some_and(|s| s % (self.every() * WINDOW) < long) { strong } else { 0.0 }
+        })
+    }
+
+    /// Windows that ask for each way of moving, over all dishes.
+    fn asked(&self, windows: usize) -> [f32; 2] {
+        [Way::Ahead, Way::Back].map(|w| {
+            (0..LANES * windows).filter(|i| self.way(i % LANES, i / LANES) == Some(w)).count().max(1) as f32
+        })
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Way {
+    Ahead,
+    Back,
+}
+
+impl Way {
+    pub(crate) fn real(self) -> (&'static [f32; JOINTS], &'static [f32; JOINTS]) {
+        match self {
+            Way::Ahead => (&BEND, &PHASE),
+            Way::Back => (&BACK_BEND, &BACK_PHASE),
+        }
+    }
 }
 
 /// Fit of the real crawl to one window, for one worm. Bends are in units of the real one at each joint,
 /// so the nose and tail tip count as much as the middle.
 #[derive(Clone, Copy)]
 pub(crate) struct Fit {
+    way: Way,
     sum: [f32; JOINTS],
     square: f32,
     cos: [f32; JOINTS],
@@ -146,14 +288,15 @@ fn dizzy(turns: f32) -> f32 {
 }
 
 impl Fit {
-    pub(crate) fn new() -> Self {
-        Self { sum: [0.0; JOINTS], square: 0.0, cos: [0.0; JOINTS], sin: [0.0; JOINTS] }
+    pub(crate) fn new(way: Way) -> Self {
+        Self { way, sum: [0.0; JOINTS], square: 0.0, cos: [0.0; JOINTS], sin: [0.0; JOINTS] }
     }
 
     pub(crate) fn add(&mut self, k: usize, curvature: &[Lanes; JOINTS], l: usize) {
         let (s, c) = angle(k).sin_cos();
+        let bend = self.way.real().0;
         for j in 0..JOINTS {
-            let x = curvature[j][l] / BEND[j];
+            let x = curvature[j][l] / bend[j];
             self.sum[j] += x;
             self.square += x * x;
             self.cos[j] += x * c;
@@ -169,7 +312,7 @@ impl Fit {
     pub(crate) fn best(&self) -> (f32, f32) {
         let (mut x, mut y) = (0.0, 0.0);
         for j in 0..JOINTS {
-            let (s, c) = PHASE[j].sin_cos();
+            let (s, c) = self.way.real().1[j].sin_cos();
             x += self.cos[j] * c - self.sin[j] * s;
             y += self.cos[j] * s + self.sin[j] * c;
         }
@@ -195,48 +338,52 @@ fn turns(from: &Lanes, angle: &[Lanes; LINKS]) -> Lanes {
 }
 
 /// Price of a squared radian turned wrong in one window of one dish.
-fn per_turn(n: f32) -> f32 {
+fn per_turn(n: f32, set: &Setup) -> f32 {
     let full = STEER * WINDOW as f32 * DT;
-    WINDOW as f32 / n / (LANES - BARE) as f32 / (full * full)
+    WINDOW as f32 / n / set.count(Task::Salt) / (full * full)
 }
 
 /// Radians a real worm would turn over the coming window.
-fn wanted(center: &[Lanes; 2], angle: &[Lanes; LINKS], d: &Dish<LANES, 1>, l: usize) -> Option<f32> {
+fn wanted(center: &[Lanes; 2], angle: &[Lanes; LINKS], set: &Setup, l: usize) -> Option<f32> {
+    let d = &set.dish;
     let (dx, dy) = (d.salt[0].x[l] - center[0][l], d.salt[0].y[l] - center[1][l]);
     let far = dx.hypot(dy);
     let (s, c) = facing(angle, l).sin_cos();
-    (!bare(l) && far > THERE).then(|| STEER * WINDOW as f32 * DT * (c * dy - s * dx) / far)
+    (set.task(l) == Task::Salt && far > THERE).then(|| STEER * WINDOW as f32 * DT * (c * dy - s * dx) / far)
 }
 
 /// Steps scored, a whole number of stretches.
 pub(crate) fn scored(steps: usize) -> std::ops::Range<usize> {
-    let first = (SETTLE / DT) as usize;
+    let first = SETTLE_STEPS;
     first..first + (steps - first) / STRETCH * STRETCH
 }
 
 pub fn live(b: &Brain, set: &Setup, seconds: f32) -> Score {
-    let d = &set.dish;
-    let mut w = Worm::new([0.0; LANES], [0.0; LANES], set.heading, d, set.seed);
+    let mut d = set.dish.clone();
+    let mut w = Worm::new([0.0; LANES], [0.0; LANES], set.heading, &d, set.seed);
     let steps = (seconds / DT) as usize;
     let span = scored(steps);
     let n = span.len() as f32;
-    let mut fits = [Fit::new(); LANES];
+    let mut fits = [Fit::new(Way::Ahead); LANES];
+    let asked = set.asked(span.len() / WINDOW);
     let mut out = Score::default();
     let mut kink = [[0.0f32; LANES]; JOINTS];
     let late = (LATE * seconds / DT) as usize;
     let mut from = [0.0f32; LANES];
     let mut plan = [(None, 0.0f32); LANES];
     for k in 0..steps {
-        w.step(b, d);
+        d.repellent[0].peak = set.dose(k);
+        w.step(b, &d);
         if span.contains(&k) {
             let at = k - span.start;
             if at % WINDOW == 0 {
-                plan = std::array::from_fn(|l| (wanted(&w.body.center, &w.body.angle, d, l), facing(&w.body.angle, l)));
+                plan = std::array::from_fn(|l| (wanted(&w.body.center, &w.body.angle, set, l), facing(&w.body.angle, l)));
+                fits = std::array::from_fn(|l| Fit::new(set.way(l, at / WINDOW).unwrap_or(Way::Ahead)));
             }
             if (at + 1) % WINDOW == 0 {
                 for l in 0..LANES {
                     if let (Some(want), was) = plan[l] {
-                        out.steer -= (facing(&w.body.angle, l) - was - want).powi(2) * per_turn(n);
+                        out.steer -= (facing(&w.body.angle, l) - was - want).powi(2) * per_turn(n, set);
                     }
                 }
             }
@@ -246,31 +393,36 @@ pub fn live(b: &Brain, set: &Setup, seconds: f32) -> Score {
             if (at + 1) % STRETCH == 0 {
                 let turns = turns(&from, &w.body.angle);
                 let share = STRETCH as f32 / n;
-                out.straight -= share * (0..LANES).filter(|&l| bare(l)).map(|l| dizzy(turns[l])).sum::<f32>() / BARE as f32;
-                out.straight -= share * (0..PAIR).map(|l| dizzy(0.5 * (turns[l] + turns[l + PAIR]))).sum::<f32>() / PAIR as f32;
+                out.straight -= share * set.lanes(Task::Bare).map(|l| dizzy(turns[l])).sum::<f32>() / set.count(Task::Bare);
+                out.straight -= share * (0..PAIR).filter(|&l| set.task(l) != Task::Drop).map(|l| dizzy(0.5 * (turns[l] + turns[l + PAIR]))).sum::<f32>() / PAIR as f32;
             }
             for l in 0..LANES {
                 fits[l].add(at, &w.body.curvature, l);
                 out.speed += w.body.speed[l] / n / LANES as f32;
             }
             if (at + 1) % WINDOW == 0 {
-                out.shape += fits.iter().map(Fit::shape).sum::<f32>() * WINDOW as f32 / n / LANES as f32;
-                fits = [Fit::new(); LANES];
+                for l in 0..LANES {
+                    match set.way(l, at / WINDOW) {
+                        Some(Way::Ahead) => out.shape += fits[l].shape() / asked[0],
+                        Some(Way::Back) => out.back += fits[l].shape() / asked[1],
+                        None => {}
+                    }
+                }
             }
             for j in 0..JOINTS {
-                for l in (0..LANES).filter(|&l| bare(l)) {
+                for l in set.lanes(Task::Bare) {
                     kink[j][l] += w.body.curvature[j][l] / BEND[j] / n;
                 }
             }
         }
         if k >= late {
-            for l in (0..LANES).filter(|&l| !bare(l)) {
+            for l in set.lanes(Task::Salt) {
                 let far = (w.body.center[0][l] - d.salt[0].x[l]).hypot(w.body.center[1][l] - d.salt[0].y[l]);
-                out.salt += (1.0 - far / set.start[l]).max(-1.0) / ((steps - late) * (LANES - BARE)) as f32;
+                out.salt += (1.0 - far / set.start[l]).max(-1.0) / (steps - late) as f32 / set.count(Task::Salt);
             }
         }
     }
-    out.straight -= KINK * 2.0 * kink.as_flattened().iter().map(|k| k * k).sum::<f32>() / (JOINTS * BARE) as f32;
+    out.straight -= KINK * 2.0 * kink.as_flattened().iter().map(|k| k * k).sum::<f32>() / JOINTS as f32 / set.count(Task::Bare);
     out
 }
 

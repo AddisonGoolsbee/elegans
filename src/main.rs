@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::time::Instant;
 use worm::brain::Anatomy;
 use worm::evolve::{Course, Genome, Plan, evolve, examine, learn};
-use worm::life::Score;
+use worm::life::{Lesson, Score};
 use worm::v1::{self, Setup, lab};
 
 #[derive(Parser)]
@@ -57,6 +57,9 @@ enum Cmd {
         /// Longest slope one worm may add
         #[arg(long, default_value_t = 0.3)]
         clip: f32,
+        /// What to teach: gaits, then switch, hold and all
+        #[arg(long, value_enum, default_value = "all")]
+        lesson: Lesson,
         /// Weight of finding salt next to crawling well
         #[arg(long, default_value_t = 1.0)]
         seeking: f32,
@@ -113,15 +116,15 @@ fn main() {
             let g = start.map_or_else(|| Genome::start(&a), |p| Genome::read(&a, p));
             evolve(&a, g, &Plan { pairs, gens, sigma, rate, seconds, seeking, seed }, &out);
         }
-        Cmd::Learn { out, from, gens, dishes, rate, seconds, keep, clip, seeking, seed } => {
+        Cmd::Learn { out, from, gens, dishes, rate, seconds, keep, clip, seeking, lesson, seed } => {
             let a = Anatomy::load();
             let start = if out.exists() { Some(&out) } else { from.as_ref() };
             let g = start.map_or_else(|| Genome::start(&a), |p| Genome::read(&a, p));
-            learn(&a, g, &Course { dishes, gens, rate, seconds, keep, clip, seeking, seed }, &out);
+            learn(&a, g, &Course { dishes, gens, rate, seconds, keep, clip, seeking, lesson, seed }, &out);
         }
         Cmd::Score { model } => {
             let a = Anatomy::load();
-            let s = examine(&a, &Genome::read(&a, &model).genes, 2_000_000..2_000_064, 60.0);
+            let s = examine(&a, &Genome::read(&a, &model).genes, Lesson::All, 2_000_000..2_000_064, 60.0);
             Score::names().iter().zip(s.values()).for_each(|(n, v)| println!("{n:10} {v:.2}"));
             println!("{:10} {:.2}", "total", s.total(1.0));
         }

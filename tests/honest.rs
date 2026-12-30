@@ -1,7 +1,7 @@
 use worm::brain::{Anatomy, Sense::*};
 use worm::evolve::{Genome, examine};
 use worm::lab::class_members;
-use worm::life::{LANES, Score, live, plate_of, setup};
+use worm::life::{LANES, Lesson, Score, Task, live, plate_of, setup};
 use worm::worm::Worm;
 
 #[test]
@@ -18,7 +18,7 @@ fn still_worm_earns_nothing() {
     let a = Anatomy::load();
     let mut g = Genome::start(&a).genes;
     a.sections().iter().filter(|s| s.0 == "muscle").for_each(|s| g[s.1.clone()].fill(-4.0));
-    let s: Score = examine(&a, &g, 0..2, 30.0);
+    let s: Score = examine(&a, &g, Lesson::All, 0..2, 30.0);
     assert!(s.shape < 0.05, "{s:?}");
 }
 
@@ -37,4 +37,12 @@ fn dead_taste_cells_taste_nothing() {
         w.body.head
     };
     assert_eq!(nose(0.0), nose(80.0));
+}
+
+#[test]
+fn drops_reach_the_nose_anywhere() {
+    let d = setup(1).dish;
+    for l in (0..LANES).filter(|&l| setup(1).task(l) == Task::Drop) {
+        assert_eq!(d.repellent[0].tight[l], 0.0);
+    }
 }
