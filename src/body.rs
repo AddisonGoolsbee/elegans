@@ -5,7 +5,6 @@ use crate::lanes::{F, ma, map, sin_cos};
 pub const LINKS: usize = 25;
 pub const JOINTS: usize = LINKS - 1;
 pub const LINK: f32 = 1.0 / LINKS as f32;
-const DOF: usize = LINKS + 2;
 
 /// Fang-Yen et al. 2010: 9.5e-14 N m^2, and an upper bound of 5e-16 N m^2 s.
 const STIFFNESS: f32 = 0.095;
@@ -39,6 +38,7 @@ pub struct Body<const L: usize> {
     pub center: [F<L>; 2],
     /// How hard each link is pressed into the wall.
     pub contact: [F<L>; LINKS],
+    stiffness: [f32; JOINTS],
 }
 
 pub fn thickness(s: f32) -> f32 {
@@ -62,6 +62,7 @@ impl<const L: usize> Body<L> {
             speed: [0.0; L],
             center: [[0.0; L]; 2],
             contact: [[0.0; L]; LINKS],
+            stiffness: joint_stiffness(),
         };
         b.trig();
         b.center = b.find_center();
@@ -104,140 +105,114 @@ impl<const L: usize> Body<L> {
     }
 
     /// `pull` is dorsal minus ventral muscle activation at each joint, -1 to 1.
+    ///
+    /// The balance is the minimum of a quadratic in the link velocities. Sweeping from the tail,
+    /// `m` and `f` hold the least cost of everything behind a link as a function of the velocity
+    /// (x, y, spin) of its front end, so each joint is eliminated once.
+    #[inline(always)]
     pub fn step(&mut self, pull: &[F<L>; JOINTS], drag: &[F<L>; 2], wall: f32, dt: f32) {
-        let k = joint_stiffness();
+        let k = &self.stiffness;
         let (c, s) = (&self.cos, &self.sin);
-        let mut m = [[[0.0f32; L]; DOF]; DOF];
-        let mut f = [[0.0f32; L]; DOF];
-
-        // Drag on each link as a 2x2 matrix, plus an implicit spring where it touches the wall.
-        let mut d = [[[0.0f32; L]; 3]; LINKS];
-        let mut push = [[[0.0f32; L]; 2]; LINKS];
-        let (mut px, mut py) = (self.head[0], self.head[1]);
-        for i in 0..LINKS {
+        let mut front = [self.head; LINKS];
+        for i in 1..LINKS {
+            for l in 0..L {
+                front[i][0][l] = front[i - 1][0][l] - LINK * c[i - 1][l];
+                front[i][1][l] = front[i - 1][1][l] - LINK * s[i - 1][l];
+            }
+        }
+        // Symmetric 3x3 as xx, xy, yy, xw, yw, ww.
+        let mut m = [[0.0f32; L]; 6];
+        let mut f = [[0.0f32; L]; 3];
+        // Each joint's rate as a function of the velocity of the link behind it.
+        let mut rule = [[[0.0f32; L]; 4]; JOINTS];
+        const HALF: f32 = 0.5 * LINK;
+        const WALL: f32 = WALL_STIFFNESS * LINK;
+        for i in (0..LINKS).rev() {
+            if i < JOINTS {
+                let hold = k[i] * (VISCOSITY / STIFFNESS + dt);
+                for l in 0..L {
+                    let [xx, xy, yy, xw, yw, ww] = [m[0][l], m[1][l], m[2][l], m[3][l], m[4][l], m[5][l]];
+                    let inv = 1.0 / (hold + ww);
+                    let torque = k[i] * LINK * (MAX_CURVATURE * pull[i][l] - self.curvature[i][l]) - f[2][l];
+                    let (rx, ry, rw, rt) = (xw * inv, yw * inv, ww * inv, torque * inv);
+                    rule[i][0][l] = rx;
+                    rule[i][1][l] = ry;
+                    rule[i][2][l] = rw;
+                    rule[i][3][l] = rt;
+                    let (xx, xy, yy) = (ma(-xw, rx, xx), ma(-xw, ry, xy), ma(-yw, ry, yy));
+                    let (xw, yw, ww) = (hold * rx, hold * ry, hold * rw);
+                    let (fx, fy, fw) = (ma(m[3][l], rt, f[0][l]), ma(m[4][l], rt, f[1][l]), ma(m[5][l], rt, f[2][l]));
+                    let (nx, ny) = (-LINK * s[i][l], LINK * c[i][l]);
+                    let (gx, gy) = (ma(xx, nx, xy * ny), ma(xy, nx, yy * ny));
+                    m[0][l] = xx;
+                    m[1][l] = xy;
+                    m[2][l] = yy;
+                    m[3][l] = xw - gx;
+                    m[4][l] = yw - gy;
+                    m[5][l] = ma(nx, gx - 2.0 * xw, ma(ny, gy - 2.0 * yw, ww));
+                    f[0][l] = fx;
+                    f[1][l] = fy;
+                    f[2][l] = ma(-nx, fx, ma(-ny, fy, fw));
+                }
+            }
             for l in 0..L {
                 let (ci, si) = (c[i][l], s[i][l]);
                 let (a, n) = (LINK * drag[0][l], LINK * drag[1][l]);
-                let (mx, my) = (px[l] - 0.5 * LINK * ci, py[l] - 0.5 * LINK * si);
+                let (mx, my) = (ma(-HALF, ci, front[i][0][l]), ma(-HALF, si, front[i][1][l]));
                 let r = (mx * mx + my * my).sqrt();
                 let deep = (r - wall).max(0.0);
-                let on = if deep > 0.0 { WALL_STIFFNESS * LINK * dt } else { 0.0 };
-                let (ux, uy) = (mx / r.max(1e-6), my / r.max(1e-6));
-                d[i][0][l] = n - (n - a) * ci * ci + on * ux * ux;
-                d[i][1][l] = -(n - a) * ci * si + on * ux * uy;
-                d[i][2][l] = n - (n - a) * si * si + on * uy * uy;
-                push[i][0][l] = -WALL_STIFFNESS * LINK * deep * ux;
-                push[i][1][l] = -WALL_STIFFNESS * LINK * deep * uy;
+                let on = if deep > 0.0 { WALL * dt } else { 0.0 };
+                let far = 1.0 / r.max(1e-6);
+                let (ux, uy) = (mx * far, my * far);
+                let xx = n - (n - a) * ci * ci + on * ux * ux;
+                let xy = -(n - a) * ci * si + on * ux * uy;
+                let yy = n - (n - a) * si * si + on * uy * uy;
+                let (px, py) = (-WALL * deep * ux, -WALL * deep * uy);
+                let (nx, ny) = (-HALF * si, HALF * ci);
+                let (gx, gy) = (ma(xx, nx, xy * ny), ma(xy, nx, yy * ny));
+                m[0][l] += xx;
+                m[1][l] += xy;
+                m[2][l] += yy;
+                m[3][l] -= gx;
+                m[4][l] -= gy;
+                m[5][l] += nx * gx + ny * gy + n * LINK * LINK / 12.0;
+                f[0][l] += px;
+                f[1][l] += py;
+                f[2][l] -= nx * px + ny * py;
                 self.contact[i][l] = deep;
-                px[l] -= LINK * ci;
-                py[l] -= LINK * si;
             }
         }
 
-        // Moving angle a swings every link behind it, so sums run from the tail forward.
-        let (x, y) = (LINKS, LINKS + 1);
-        let mut acc = [[0.0f32; L]; 3];
-        let mut force = [[0.0f32; L]; 2];
-        for a in (0..LINKS).rev() {
-            let mut half = [[0.0f32; L]; 3];
-            for j in 0..3 {
-                for l in 0..L {
-                    half[j][l] = ma(0.5, d[a][j][l], acc[j][l]);
-                }
-            }
-            for l in 0..L {
-                let (nx, ny) = (-s[a][l], c[a][l]);
-                let gx = LINK * (half[0][l] * nx + half[1][l] * ny);
-                let gy = LINK * (half[1][l] * nx + half[2][l] * ny);
-                m[x][a][l] = -gx;
-                m[y][a][l] = -gy;
-                let qx = ma(0.25, d[a][0][l], acc[0][l]) * nx + ma(0.25, d[a][1][l], acc[1][l]) * ny;
-                let qy = ma(0.25, d[a][1][l], acc[1][l]) * nx + ma(0.25, d[a][2][l], acc[2][l]) * ny;
-                let spin = LINK * drag[1][l] * LINK * LINK / 12.0;
-                m[a][a][l] = LINK * LINK * (nx * qx + ny * qy) + spin;
-                f[a][l] = -LINK
-                    * (nx * ma(0.5, push[a][0][l], force[0][l]) + ny * ma(0.5, push[a][1][l], force[1][l]));
-                force[0][l] += push[a][0][l];
-                force[1][l] += push[a][1][l];
-            }
-            let (gx, gy) = (m[x][a], m[y][a]);
-            for b in 0..a {
-                for l in 0..L {
-                    m[a][b][l] = LINK * (gx[l] * s[b][l] - gy[l] * c[b][l]);
-                }
-            }
-            for j in 0..3 {
-                for l in 0..L {
-                    acc[j][l] += d[a][j][l];
-                }
-            }
-        }
+        let mut turn = [0.0f32; L];
+        let (mut vx, mut vy) = ([0.0f32; L], [0.0f32; L]);
         for l in 0..L {
-            m[x][x][l] = acc[0][l];
-            m[y][x][l] = acc[1][l];
-            m[y][y][l] = acc[2][l];
-            f[x][l] = force[0][l];
-            f[y][l] = force[1][l];
+            let [xx, xy, yy, xw, yw, ww] = [m[0][l], m[1][l], m[2][l], m[3][l], m[4][l], m[5][l]];
+            let a = 1.0 / xx;
+            let (hy, hw) = (xy * a, xw * a);
+            let (yy, yw, ww) = (ma(-xy, hy, yy), ma(-xy, hw, yw), ma(-xw, hw, ww));
+            let (fy, fw) = (ma(-hy, f[0][l], f[1][l]), ma(-hw, f[0][l], f[2][l]));
+            let jw = yw / yy;
+            turn[l] = ma(-jw, fy, fw) / ma(-yw, jw, ww);
+            vy[l] = ma(-yw, turn[l], fy) / yy;
+            vx[l] = a * ma(-xy, vy[l], ma(-xw, turn[l], f[0][l]));
         }
-
-        // Rewrite in joint angles, so stiffness sits on the diagonal and can't swamp weak drag.
-        // Bending joint j turns every link behind it, which makes each entry a sum over tails.
-        for a in (0..LINKS).rev() {
-            for b in (0..=a).rev() {
-                for l in 0..L {
-                    let below = if a + 1 < LINKS { m[a + 1][b][l] } else { 0.0 };
-                    let right = if b < a { m[a][b + 1][l] } else { below };
-                    let both = if a + 1 < LINKS { m[a + 1][b + 1][l] } else { 0.0 };
-                    m[a][b][l] += below + right - both;
-                }
-            }
-            if a + 1 < LINKS {
-                for l in 0..L {
-                    m[x][a][l] += m[x][a + 1][l];
-                    m[y][a][l] += m[y][a + 1][l];
-                    f[a][l] += f[a + 1][l];
-                }
-            }
-        }
-        let mut q = [[[0.0f32; L]; DOF]; DOF];
-        let mut g = [[0.0f32; L]; DOF];
-        for i in 0..JOINTS {
-            for j in 0..=i {
-                q[i][j] = m[i + 1][j + 1];
-            }
-            let hold = k[i] * (VISCOSITY / STIFFNESS + dt);
-            for l in 0..L {
-                q[i][i][l] += hold;
-                q[JOINTS][i][l] = -m[i + 1][0][l];
-                q[x][i][l] = -m[x][i + 1][l];
-                q[y][i][l] = -m[y][i + 1][l];
-                g[i][l] = k[i] * LINK * (MAX_CURVATURE * pull[i][l] - self.curvature[i][l]) - f[i + 1][l];
-            }
-        }
-        q[JOINTS][JOINTS] = m[0][0];
-        q[x][JOINTS] = m[x][0];
-        q[y][JOINTS] = m[y][0];
-        q[x][x] = m[x][x];
-        q[y][x] = m[y][x];
-        q[y][y] = m[y][y];
-        g[JOINTS] = f[0];
-        g[x] = f[x];
-        g[y] = f[y];
-        solve(&mut q, &mut g);
 
         // Integrate the center, then hang the head off it. Integrating the head directly
         // drifts forward at large strokes.
-        let mut turn = g[JOINTS];
-        let (mut vx, mut vy) = (g[x], g[y]);
+        let (mut ux, mut uy) = (vx, vy);
         for i in 0..LINKS {
             let w = LINK / LINKS as f32 * ((LINKS - i) as f32 - 0.5);
             for l in 0..L {
-                if i > 0 {
-                    turn[l] -= g[i - 1][l];
-                }
-                vx[l] += w * turn[l] * self.sin[i][l];
-                vy[l] -= w * turn[l] * self.cos[i][l];
+                let (nx, ny) = (-self.sin[i][l], self.cos[i][l]);
+                vx[l] -= w * turn[l] * nx;
+                vy[l] -= w * turn[l] * ny;
                 self.angle[i][l] = ma(dt, turn[l], self.angle[i][l]);
+                if i < JOINTS {
+                    let r = &rule[i];
+                    ux[l] -= LINK * turn[l] * nx;
+                    uy[l] -= LINK * turn[l] * ny;
+                    turn[l] -= ma(r[0][l], ux[l], ma(r[1][l], uy[l], ma(r[2][l], turn[l], r[3][l])));
+                }
             }
         }
         let was = self.center;
@@ -261,49 +236,5 @@ impl<const L: usize> Body<L> {
             let (dx, dy) = (self.center[0][l] - was[0][l], self.center[1][l] - was[1][l]);
             self.speed[l] = (dx * ax[l] + dy * ay[l]) / (n * dt);
         }
-    }
-}
-
-/// Cholesky solve of the lower triangle, in place.
-#[inline(always)]
-fn solve<const L: usize>(m: &mut [[F<L>; DOF]; DOF], f: &mut [F<L>; DOF]) {
-    let mut inv = [[0.0f32; L]; DOF];
-    for j in 0..DOF {
-        let (top, rest) = m.split_at_mut(j + 1);
-        let row = &mut top[j];
-        let mut p = row[j];
-        for k in 0..j {
-            for l in 0..L {
-                p[l] = ma(-row[k][l], row[k][l], p[l]);
-            }
-        }
-        inv[j] = map(|l| 1.0 / p[l].sqrt());
-        for r in rest.iter_mut() {
-            let mut v = r[j];
-            for k in 0..j {
-                for l in 0..L {
-                    v[l] = ma(-r[k][l], row[k][l], v[l]);
-                }
-            }
-            r[j] = map(|l| v[l] * inv[j][l]);
-        }
-    }
-    for i in 0..DOF {
-        let mut v = f[i];
-        for k in 0..i {
-            for l in 0..L {
-                v[l] = ma(-m[i][k][l], f[k][l], v[l]);
-            }
-        }
-        f[i] = map(|l| v[l] * inv[i][l]);
-    }
-    for i in (0..DOF).rev() {
-        let mut v = f[i];
-        for k in i + 1..DOF {
-            for l in 0..L {
-                v[l] = ma(-m[k][i][l], f[k][l], v[l]);
-            }
-        }
-        f[i] = map(|l| v[l] * inv[i][l]);
     }
 }
