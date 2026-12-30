@@ -87,7 +87,7 @@ pub fn study(a: &Anatomy, genes: &[f32], set: &Setup, seconds: f32, aim: &Aim) -
     let mut shots = Vec::with_capacity(steps + 1);
     shots.push(Shot::of(&w));
     for k in 0..steps {
-        d.repellent[0].peak = set.dose(k);
+        d.drip = set.drip(k);
         w.step(b, &d);
         shots.push(Shot::of(&w));
     }
@@ -155,7 +155,7 @@ fn rewind(b: &Brain, shots: &[Shot], set: &Setup, aim: &Aim, slopes: &mut Slopes
             let turns = turns(&from, &shots[first + STRETCH].angle);
             std::array::from_fn(|l| {
                 let slope = |x: f32| x / x.hypot(1.0);
-                let both = if set.task(l) == Task::Drop { 0.0 } else { 0.5 } * slope(0.5 * (turns[l] + turns[(l + PAIR) % LANES])) / PAIR as f32;
+                let both = if set.task(l).drips() { 0.0 } else { 0.5 } * slope(0.5 * (turns[l] + turns[(l + PAIR) % LANES])) / PAIR as f32;
                 let alone = if set.task(l) == Task::Bare { slope(turns[l]) / set.count(Task::Bare) } else { 0.0 };
                 straight * PER_MINUTE * STRETCH as f32 / n * (both + alone)
             })

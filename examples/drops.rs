@@ -6,10 +6,9 @@ fn main() {
     let b = a.compile(&Genome::read(&a, std::env::args().nth(1).unwrap().as_ref()).genes);
     let (mut speed, mut frames) = (vec![], vec![]);
     let mut d = plate_of(false);
-    d.repellent[0].tight = [0.0; LANES];
     let mut w = Worm::new([0.0; LANES], [0.0; LANES], [0.0; LANES], &d, 8);
     for k in 0..4000 {
-        d.repellent[0].peak = [if (2000..2100).contains(&k) { 0.7 } else { 0.0 }; LANES];
+        d.drip[0] = [if (2000..2100).contains(&k) { 0.7 } else { 0.0 }; LANES];
         w.step(&b, &d);
         if k >= 1700 && k % 10 == 0 {
             speed.push((k as f32 * DT - 20.0, w.body.speed.to_vec()));

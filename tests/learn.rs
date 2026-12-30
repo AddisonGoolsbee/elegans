@@ -5,7 +5,7 @@ use worm::life::{Score, TERMS, live, setup};
 use worm::rng::Mt;
 
 const SECONDS: f32 = 14.0;
-const NUDGES: [f32; 4] = [1.5e-4, 2e-4, 2.5e-4, 3e-4];
+const NUDGES: [f32; 4] = [2e-5, 4e-5, 7e-5, 1e-4];
 
 #[test]
 fn slopes_match_small_changes() {
@@ -27,7 +27,8 @@ fn slopes_match_small_changes() {
                 let x: Vec<f32> = g.iter().zip(&e).map(|(g, e)| g + s * e).collect();
                 live(&a.compile(&x), &set, SECONDS).values()[term]
             };
-            // Several step sizes, because rounding swamps the small ones and curvature the large.
+            // Several step sizes, because rounding swamps the small ones, and the large ones tip a worm
+            // into backing up or out of it.
             let measured = NUDGES.map(|n| (at(n) - at(-n)) / (2.0 * n)).iter().sum::<f32>() / NUDGES.len() as f32;
             let told: f32 = slope.iter().zip(&e).map(|(s, e)| s * e).sum();
             off += (measured - told).powi(2);
@@ -35,6 +36,6 @@ fn slopes_match_small_changes() {
         }
         let miss = (off / size).sqrt();
         println!("{name} misses by {miss:.3}");
-        assert!(miss < 0.15, "{name}: {miss}");
+        assert!(miss < 0.08, "{name}: {miss}");
     }
 }

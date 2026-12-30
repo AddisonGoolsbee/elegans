@@ -6,8 +6,7 @@ fn main() {
         let b = a.compile(&Genome::read(&a, p.as_ref()).genes);
         for (name, peak) in [("forward", 0.0), ("backward", 0.7)] {
             let mut d = plate_of(false);
-            d.repellent[0].tight = [0.0; LANES];
-            d.repellent[0].peak = [peak; LANES];
+            d.drip[0] = [peak; LANES];
             let mut w = Worm::new([0.0; LANES], [0.0; LANES], [0.0; LANES], &d, 4);
             let (mut sum, mut square, mut speed) = ([0.0f32; JOINTS], [0.0f32; JOINTS], 0.0);
             let mut from = 0.0;

@@ -40,9 +40,15 @@ fn dead_taste_cells_taste_nothing() {
 }
 
 #[test]
-fn drops_reach_the_nose_anywhere() {
-    let d = setup(1).dish;
-    for l in (0..LANES).filter(|&l| setup(1).task(l) == Task::Drop) {
-        assert_eq!(d.repellent[0].tight[l], 0.0);
+fn drops_land_where_the_lesson_says() {
+    let s = setup(1);
+    let mut seen = [[false; LANES]; 2];
+    for k in 0..4000 {
+        let drip = s.drip(k);
+        (0..2).for_each(|e| (0..LANES).for_each(|l| seen[e][l] |= drip[e][l] > 0.0));
+    }
+    for l in 0..LANES {
+        assert_eq!(seen[0][l], matches!(s.task(l), Task::Drop | Task::Tail | Task::Both));
+        assert_eq!(seen[1][l], s.task(l) == Task::Tail);
     }
 }

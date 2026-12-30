@@ -83,12 +83,9 @@ pub struct View<'a, const L: usize> {
     pub chemical: &'a [F<L>; POOLS.next_power_of_two()],
 }
 
-/// Signals change little in 10 ms, so weights only look at every fourth step.
-const LOOK_EVERY: u32 = 4;
-
 #[inline(always)]
 fn spread<const L: usize, const N: usize>(
-    edges: &[[(u32, f32); 2]], slope: &mut [[F<L>; 2]], want: &F<L>, from: &[F<L>; N], out: &mut [F<L>; N], look: bool,
+    edges: &[[(u32, f32); 2]], slope: &mut [[F<L>; 2]], want: &F<L>, from: &[F<L>; N], out: &mut [F<L>; N],
 ) {
     const { assert!(N.is_power_of_two()) };
     let want = *want;
@@ -98,13 +95,10 @@ fn spread<const L: usize, const N: usize>(
             out[l] = ma(w, want[l], out[l]);
         }
     }
-    if look {
-        let want: F<L> = map(|l| LOOK_EVERY as f32 * want[l]);
-        for (&(j, _), s) in edges.as_flattened().iter().zip(slope.as_flattened_mut()) {
-            let from = &from[j as usize % N];
-            for l in 0..L {
-                s[l] = ma(want[l], from[l], s[l]);
-            }
+    for (&(j, _), s) in edges.as_flattened().iter().zip(slope.as_flattened_mut()) {
+        let from = &from[j as usize % N];
+        for l in 0..L {
+            s[l] = ma(want[l], from[l], s[l]);
         }
     }
 }
@@ -133,7 +127,6 @@ impl<const L: usize> Want<L> {
         &mut self, b: &Brain, was: &View<L>, now: &View<L>, senses: &[F<L>; SENSES], curvature: &[F<L>; JOINTS],
         noise: &mut Noise<L>, tick: u32, slopes: &mut Slopes<L>,
     ) -> ([F<L>; SENSES], [F<L>; JOINTS]) {
-        let look = tick % LOOK_EVERY == 0;
         let mut from = [[0.0f32; L]; 2 * SLOTS];
         let mut out = [[0.0f32; L]; 2 * SLOTS];
         for i in 0..NEURONS {
@@ -147,7 +140,7 @@ impl<const L: usize> Want<L> {
                 if (1e-4..1.0 - 1e-4).contains(&goal) { a * self.muscle[m][l] } else { 0.0 }
             });
             let r = b.muscle_start[m] as usize..b.muscle_start[m + 1] as usize;
-            spread(&b.muscle[r.clone()], &mut slopes.muscle[r], &want, &from, &mut out, look);
+            spread(&b.muscle[r.clone()], &mut slopes.muscle[r], &want, &from, &mut out);
             for l in 0..L {
                 self.muscle[m][l] *= 1.0 - a;
             }
@@ -202,12 +195,12 @@ impl<const L: usize> Want<L> {
                 out_level[l] += level[l] * decay;
             }
             let r = b.input_start[i] as usize..b.input_start[i + 1] as usize;
-            spread(&b.input[r.clone()], &mut slopes.input[r], &drive[i], &from, &mut out, look);
+            spread(&b.input[r.clone()], &mut slopes.input[r], &drive[i], &from, &mut out);
         }
         if tick % MOOD_EVERY == 0 {
             for i in 0..NEURONS {
                 let r = b.mood_start[i] as usize..b.mood_start[i + 1] as usize;
-                spread(&b.mood[r.clone()], &mut slopes.mood[r], &self.mood[i], now.chemical, &mut self.chemical, tick % (MOOD_EVERY * LOOK_EVERY) == 0);
+                spread(&b.mood[r.clone()], &mut slopes.mood[r], &self.mood[i], now.chemical, &mut self.chemical);
             }
             self.mood = [[0.0; L]; NEURONS];
             let mut pool = [[0.0f32; L]; POOLS];

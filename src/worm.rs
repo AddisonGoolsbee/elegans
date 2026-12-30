@@ -87,8 +87,8 @@ impl<const L: usize> Worm<L> {
         set(Sense::OdorUp, &|l| (10.0 * rise(1, l, 0.01)).max(0.0));
         set(Sense::OdorDown, &|l| (-10.0 * rise(1, l, 0.01)).max(0.0));
         set(Sense::FoodSmell, &|l| odor[l]);
-        set(Sense::Repellent, &|l| bad[l]);
-        set(Sense::TailRepellent, &|l| bad_tail[l]);
+        set(Sense::Repellent, &|l| bad[l] + dish.drip[0][l]);
+        set(Sense::TailRepellent, &|l| bad_tail[l] + dish.drip[1][l]);
         // AFD only works above the temperature the worm was raised at.
         set(Sense::Warming, &|l| {
             let gate = ((warmth[l] - HOME) + 0.5).clamp(0.0, 1.0);

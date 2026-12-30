@@ -1,6 +1,5 @@
-//! A life in 16 dishes: what a genome is scored on. For now crawling, finding salt and backing
-//! away from repellent. Each
-//! other skill comes back once the ones before it hold up.
+//! A life in 16 dishes: what a genome is scored on. For now crawling, finding salt and getting
+//! away from repellent. Each other skill comes back once the ones before it hold up.
 use crate::body::{AGAR, JOINTS, LINKS, WATER};
 use crate::brain::{Brain, DT};
 use crate::dish::{Dish, PLATE};
@@ -22,8 +21,20 @@ pub const PAIR: usize = LANES / 2;
 pub enum Task {
     Bare,
     Salt,
-    /// A drop of repellent on the nose now and then.
+    /// Drops of repellent on the nose now and then, or one that stays there.
     Drop,
+    /// Repellent that stays on the nose, and reaches the tail at once or after the worm has backed up.
+    /// Real worms then stop backing up (Hilliard et al. 2002), and only crawling gets them out.
+    Tail,
+    /// Salt to find with drops on the way. Backing up makes the salt fade, which must not keep the worm
+    /// in reverse.
+    Both,
+}
+
+impl Task {
+    fn drips(self) -> bool {
+        matches!(self, Task::Drop | Task::Tail | Task::Both)
+    }
 }
 
 /// What a batch of dishes teaches. Later lessons fail without the earlier ones.
@@ -46,7 +57,8 @@ impl Lesson {
         match self {
             Lesson::Gaits => [Bare, Bare, Bare, Bare, Drop, Drop, Drop, Drop],
             Lesson::Switch => [Bare, Bare, Drop, Drop, Drop, Drop, Drop, Drop],
-            Lesson::Hold | Lesson::All => [Bare, Bare, Salt, Salt, Salt, Drop, Drop, Drop],
+            Lesson::Hold => [Bare, Bare, Salt, Salt, Salt, Drop, Drop, Drop],
+            Lesson::All => [Bare, Salt, Salt, Salt, Both, Both, Drop, Tail],
         }
     }
 
@@ -143,6 +155,8 @@ pub struct Setup {
     pub lesson: Lesson,
     /// How strong each drop of repellent is, how many steps it stays, and which window the first is in.
     drop: [(f32, usize, usize); LANES],
+    /// How strong repellent is on the tail, and how many windows after the nose it gets there.
+    tail: [(f32, usize); LANES],
     seed: u32,
 }
 
@@ -157,6 +171,7 @@ pub fn lesson(seed: u32, lesson: Lesson) -> Setup {
     let mut heading = [0.0; LANES];
     let mut start = [1.0; LANES];
     let mut drop = [(0.0, 0, 0); LANES];
+    let mut tail = [(0.0, 0); LANES];
     for l in 0..PAIR {
         // Plates differ: wetter or drier, softer or firmer.
         let grip = u(-1.0, 1.0).exp();
@@ -166,6 +181,8 @@ pub fn lesson(seed: u32, lesson: Lesson) -> Setup {
         let (far, peak) = (sigma * u(0.8, 1.8), u(10.0, 100.0));
         let base = u(0.0, 50f32.ln()).exp();
         let drops = (u(0.3, 1.0), u(50.0, 150.0) as usize, u(1.0, 4.0) as usize);
+        let late = (u(0.2, 1.0), u(0.0, 2.0) as usize);
+        let held = u(0.0, 1.0) < 0.5;
         let drops = match lesson {
             Lesson::Gaits => (drops.0, usize::MAX, 0),
             Lesson::Switch | Lesson::Hold => (drops.0, DELAY + lesson.backs() * WINDOW, drops.2),
@@ -176,12 +193,13 @@ pub fn lesson(seed: u32, lesson: Lesson) -> Setup {
             dish.drag[0][l] *= grip;
             dish.drag[1][l] *= slip;
             heading[l] = ahead;
-            if task == Task::Drop {
-                drop[l] = drops;
-                // The same everywhere, so it reaches the nose wherever the worm has crawled to.
-                dish.repellent[0].tight[l] = 0.0;
+            match task {
+                Task::Drop if held => drop[l] = (drops.0, usize::MAX, drops.2),
+                Task::Drop | Task::Both => drop[l] = drops,
+                Task::Tail => (drop[l], tail[l]) = ((drops.0, usize::MAX, drops.2), late),
+                _ => {}
             }
-            if task == Task::Salt {
+            if matches!(task, Task::Salt | Task::Both) {
                 start[l] = far;
                 let b = &mut dish.salt[0];
                 b.x[l] = far * (ahead + side).cos();
@@ -192,7 +210,7 @@ pub fn lesson(seed: u32, lesson: Lesson) -> Setup {
             }
         }
     }
-    Setup { dish, heading, start, lesson, drop, seed }
+    Setup { dish, heading, start, lesson, drop, tail, seed }
 }
 
 /// Windows of crawling on after a drop, the first of them to change over.
@@ -222,8 +240,18 @@ impl Setup {
     /// What the worm should be doing in a window: crawl, back up, or either while it changes over.
     fn way(&self, l: usize, window: usize) -> Option<Way> {
         let first = self.drop[l].2;
-        if self.task(l) != Task::Drop || window < first {
+        if !self.task(l).drips() || window < first {
             return Some(Way::Ahead);
+        }
+        if self.task(l) == Task::Tail {
+            return match window - first {
+                w if w < self.tail[l].1 => Some(Way::Back),
+                w if w == self.tail[l].1 => None,
+                _ => Some(Way::Ahead),
+            };
+        }
+        if self.drop[l].1 == usize::MAX {
+            return Some(Way::Back);
         }
         match (window - first) % self.every() {
             w if w < self.lesson.backs() => Some(Way::Back),
@@ -232,16 +260,22 @@ impl Setup {
         }
     }
 
-    /// Repellent on the nose at a step.
-    pub(crate) fn dose(&self, k: usize) -> Lanes {
-        std::array::from_fn(|l| {
+    /// Repellent on the nose and on the tail at a step.
+    pub fn drip(&self, k: usize) -> [Lanes; 2] {
+        let mut out = [[0.0; LANES]; 2];
+        for l in 0..LANES {
             let (strong, long, first) = self.drop[l];
-            if long == usize::MAX {
-                return strong;
-            }
             let since = (k + DELAY).checked_sub(SETTLE_STEPS + first * WINDOW);
-            if since.is_some_and(|s| s % (self.every() * WINDOW) < long) { strong } else { 0.0 }
-        })
+            let lasts = long == usize::MAX;
+            if lasts && first == 0 || since.is_some_and(|s| lasts || s % (self.every() * WINDOW) < long) {
+                out[0][l] = strong;
+            }
+            let (strong, late) = self.tail[l];
+            if since.is_some_and(|s| s >= late * WINDOW) {
+                out[1][l] = strong;
+            }
+        }
+        out
     }
 
     /// Windows that ask for each way of moving, over all dishes.
@@ -433,7 +467,7 @@ pub fn live(b: &Brain, set: &Setup, seconds: f32) -> Score {
     let mut from = [0.0f32; LANES];
     let mut plan = [(None, 0.0f32); LANES];
     for k in 0..steps {
-        d.repellent[0].peak = set.dose(k);
+        d.drip = set.drip(k);
         w.step(b, &d);
         if span.contains(&k) {
             let at = k - span.start;
@@ -459,7 +493,7 @@ pub fn live(b: &Brain, set: &Setup, seconds: f32) -> Score {
                 let turns = turns(&from, &w.body.angle);
                 let share = STRETCH as f32 / n;
                 out.straight -= share * set.lanes(Task::Bare).map(|l| dizzy(turns[l])).sum::<f32>() / set.count(Task::Bare);
-                out.straight -= share * (0..PAIR).filter(|&l| set.task(l) != Task::Drop).map(|l| dizzy(0.5 * (turns[l] + turns[l + PAIR]))).sum::<f32>() / PAIR as f32;
+                out.straight -= share * (0..PAIR).filter(|&l| !set.task(l).drips()).map(|l| dizzy(0.5 * (turns[l] + turns[l + PAIR]))).sum::<f32>() / PAIR as f32;
             }
             for l in 0..LANES {
                 fits[l].add(at, &w.body.curvature, l);

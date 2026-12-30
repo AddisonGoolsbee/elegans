@@ -68,6 +68,8 @@ pub struct Dish<const L: usize, const P: usize> {
     pub salt_base: F<L>,
     pub lawn: [Lawn<L>; P],
     pub repellent: [Blob<L>; P],
+    /// Repellent dripped straight onto the nose and onto the tail.
+    pub drip: [F<L>; 2],
     /// Degrees C at the center and per mm.
     pub warmth: F<L>,
     pub warmth_slope: [F<L>; 2],
@@ -82,6 +84,7 @@ impl<const L: usize, const P: usize> Dish<L, P> {
             salt_base: [5.0; L],
             lawn: [Lawn::default(); P],
             repellent: [Blob::default(); P],
+            drip: [[0.0; L]; 2],
             warmth: [20.0; L],
             warmth_slope: [[0.0; L]; 2],
             drag: [[crate::body::AGAR.along; L], [crate::body::AGAR.across; L]],
