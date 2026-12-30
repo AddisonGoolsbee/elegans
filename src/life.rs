@@ -68,7 +68,7 @@ impl Lesson {
             Lesson::Switch => [Bare, Bare, Drop, Drop, Drop, Drop, Drop, Drop],
             Lesson::Hold => [Bare, Bare, Salt, Salt, Salt, Drop, Drop, Drop],
             Lesson::All if seed % 2 == 0 => [Bare, Salt, Salt, Fade, Both, Both, Drop, Tail],
-            Lesson::All => [Bare, Salt, Rear, Fade, Both, Front, Rear, Drop],
+            Lesson::All => [Bare, Salt, Salt, Fade, Both, Front, Rear, Drop],
         }
     }
 
@@ -149,7 +149,7 @@ pub struct Score {
 
 impl Score {
     pub fn total(&self, seeking: f32) -> f32 {
-        8.0 * self.shape + 8.0 * self.joints + 4.0 * self.turn + 6.0 * self.heed + 8.0 * self.quiet + 8.0 * self.back + self.straight + seeking * (self.salt + 4.0 * self.steer)
+        8.0 * self.shape + 8.0 * self.joints + 4.0 * self.turn + 3.0 * self.heed + 8.0 * self.quiet + 8.0 * self.back + self.straight + seeking * (self.salt + 4.0 * self.steer)
     }
 
     pub fn names() -> [&'static str; TERMS] {
@@ -217,7 +217,7 @@ pub fn lesson(seed: u32, lesson: Lesson) -> Setup {
         let touch = u(20.0, 80.0) as usize;
         let (slow, climb) = (u(0.0, 1.0) < 0.5, u(50.0, 300.0));
         let strong = drops.0;
-        let (poke, early, twin) = (u(25f32.ln(), 250f32.ln()).exp() as usize, u(90.0, 130.0) as usize, u(0.0, 1.0) < 0.5);
+        let (poke, early, twin) = (u(25f32.ln(), 250f32.ln()).exp() as usize, u(90.0, 130.0) as usize, u(0.0, 1.0) < 0.25);
         let weak = u(0.03f32.ln(), 0.0).exp();
         let drops = match lesson {
             Lesson::Gaits => (drops.0, usize::MAX, 0),
