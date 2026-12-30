@@ -153,10 +153,10 @@ pub fn exam(a: &Anatomy, genes: &[f32], paper: u32) -> Exam {
     let poke = |s: u32, side: usize| {
         film(b, plate_of(false), ahead, 20 + s, 3000, &move |k, _, p| p[side] = [if (when(s)..when(s) + 50).contains(&k) { 1.0 } else { 0.0 }; LANES])
     };
-    // Backing up from repellent that stays on the nose, with or without a touch on the tail.
+    // Backing up after a 1 s drop, with or without a touch on the tail as the drop ends.
     let rear = |s: u32, touched: bool| {
         film(b, plate_of(false), ahead, 30 + s, 2400, &move |k, d, p| {
-            d.drip[0] = [if k >= when(s) - 200 { 0.7 } else { 0.0 }; LANES];
+            d.drip[0] = [if (when(s) - 100..when(s)).contains(&k) { 0.7 } else { 0.0 }; LANES];
             p[1] = [if touched && (when(s)..when(s) + 50).contains(&k) { 1.0 } else { 0.0 }; LANES];
         })
     };
@@ -213,8 +213,10 @@ pub fn exam(a: &Anatomy, genes: &[f32], paper: u32) -> Exam {
         worms(&narrow).flat_map(|(f, l)| f.reversals(l, 1000).into_iter().map(move |(s, e)| (f, l, s, e))).collect();
     let toward: Vec<f32> = runs
         .iter()
-        .filter(|r| r.3 + STRIDE < r.0.center.len())
+        .filter(|r| r.3 + 100 + STRIDE < r.0.center.len())
         .map(|&(f, l, _, e)| {
+            // The turn itself takes about a second.
+            let e = e + 100;
             let (p, q) = (&f.center[e], &f.center[e + STRIDE]);
             let x = (q[1][l] - p[1][l]).atan2(q[0][l] - p[0][l]) - (-p[1][l]).atan2(1.95 - p[0][l]);
             x.sin().atan2(x.cos()).abs().to_degrees()
@@ -244,6 +246,7 @@ pub fn exam(a: &Anatomy, genes: &[f32], paper: u32) -> Exam {
         mark("time backing up at salt, s", at(runs.iter().map(|r| (r.3 - r.2) as f32 * DT).collect(), 0.5, 9.0), 5.0, 1.8),
         mark("longest, s", at(runs.iter().map(|r| (r.3 - r.2) as f32 * DT).collect(), 0.995, 9.0), 9.0, 5.0),
         mark("off the salt after it, deg", at(toward, 0.5, 180.0), 100.0, 45.0),
+        mark("turn when salt fades, deg", at(every(&fades, &|f, l, w| turn(f, l, w, w + 900)), 0.5, 0.0), 30.0, 140.0),
         mark("back up when touched in front", backs(&front), 0.3, 1.0),
         mark("turn after that, deg", at(every(&front, &|f, l, w| turn(f, l, w, w + 600)), 0.5, 180.0), 120.0, 40.0),
         mark("speed after a touch behind", at(quick, 0.5, 0.0), 0.5, 1.0),
