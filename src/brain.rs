@@ -200,7 +200,6 @@ impl Default for Anatomy {
 impl Anatomy {
     pub fn load() -> Self {
         let mut data: Data = serde_json::from_str(include_str!("../data/brain.json")).unwrap();
-        // Grouped by receiver, so each neuron's inputs are read in one run.
         data.chemical.sort_by_key(|e| (e.1, e.0));
         let neurons = data.neurons.clone();
         assert_eq!((neurons.len(), data.muscles.len()), (NEURONS, MUSCLES));
@@ -347,50 +346,42 @@ impl Anatomy {
         let grow = |v: f32| v.clamp(-4.0, 3.0).exp();
         let mut b = Brain::default();
         let mut expected = [0.0f32; NEURONS];
-        let mut post = 0;
-        b.input_start.push(0);
+        let mut inputs = vec![vec![]; NEURONS];
         for (k, e) in self.data.chemical.iter().enumerate() {
-            while post < e.1 {
-                b.input_start.push(b.input.len() as u32);
-                post += 1;
-            }
             let p = g[at.synapse + self.pair[k]];
             let w = self.share[k] * if e.3 == 0.0 { p } else { e.3 * grow(p) };
             expected[e.1] += 0.5 * self.share[k] * e.3;
-            b.input.push((e.0 as u32, w));
+            inputs[e.1].push((e.0 as u32, w));
         }
-        b.input_start.resize(NEURONS + 1, b.input.len() as u32);
-
-        let mut links = vec![vec![]; NEURONS];
+        let mut leak = [0.0f32; NEURONS];
         for (k, e) in self.data.gap.iter().enumerate() {
             let w = self.gap_share[k] * grow(g[at.gap + self.gap_pair[k]]);
-            links[e.0].push((e.1 as u32, w));
-            links[e.1].push((e.0 as u32, w));
+            for (i, j) in [(e.0, e.1), (e.1, e.0)] {
+                inputs[i].push(((SLOTS + j) as u32, w));
+                leak[i] += w;
+            }
         }
-        b.gap_start.push(0);
-        for l in &links {
-            b.gap.extend(l);
-            b.gap_start.push(b.gap.len() as u32);
-        }
+        (b.input_start, b.input) = runs(&inputs);
 
         for i in 0..NEURONS {
             let c = self.class[i];
             let hold = g[at.hold + c];
             let rate = DT / (0.1 * g[at.tau + c].clamp(-1.2, 3.0).exp());
-            let leak: f32 = links[i].iter().map(|l| l.1).sum();
             b.bias.push(g[at.bias + c] - expected[i] - 0.5 * hold);
             b.hold.push(hold);
             b.rate.push(rate);
             b.jitter.push(NOISE * rate.sqrt());
-            b.decay.push(1.0 / (1.0 + rate * (1.0 + leak)));
+            b.decay.push(1.0 / (1.0 + rate * (1.0 + leak[i])));
         }
 
         b.muscle_bias = vec![MUSCLE_TONE; MUSCLES];
+        let mut onto = vec![vec![]; MUSCLES];
         for (k, e) in self.data.neuromuscular.iter().enumerate() {
             b.muscle_bias[e.1] -= 0.5 * e.3 * self.muscle_share[k];
             let w = self.muscle_share[k] * e.3 * grow(g[at.muscle + self.class[e.0]]);
-            b.muscle.push((e.0 as u32, e.1 as u32, w));
+            onto[e.1].push((e.0 as u32, w));
         }
+        (b.muscle_start, b.muscle) = runs(&onto);
         for o in 0..ORGANS.len() {
             b.organ_bias[o] = g[at.organ_bias + o];
         }
@@ -405,13 +396,15 @@ impl Anatomy {
         });
         // Whether each peptide excites or inhibits is mostly unknown, so these start at zero.
         let peptides = self.data.peptides.iter().enumerate().map(|(k, a)| (a, g[at.peptide + k]));
+        let mut moved = vec![vec![]; NEURONS];
         for (a, w) in amines.chain(peptides) {
             let m = CHEMICALS.iter().position(|x| *x == a.amine).unwrap() as u32;
-            a.to.iter().for_each(|&i| b.amine_to.push((m, i as u32, w)));
+            a.to.iter().for_each(|&i| moved[i].push((m, w)));
             if !b.amine_from.iter().any(|f| f.0 == m) {
                 a.from.iter().for_each(|&i| b.amine_from.push((m, i as u32, 1.0 / a.from.len() as f32)));
             }
         }
+        (b.mood_start, b.mood) = runs(&moved);
         for (s, cells) in RECEPTORS {
             for c in cells {
                 b.sense.push((s as u32, self.neuron(c) as u32, 4.0 * grow(g[at.sense + s as usize])));
@@ -442,24 +435,34 @@ impl Anatomy {
     }
 }
 
+/// Lists laid end to end, and where each starts, in pairs. Odd lists end in a weightless entry.
+fn runs(lists: &[Vec<(u32, f32)>]) -> (Vec<u32>, Vec<[(u32, f32); 2]>) {
+    let (mut start, mut all) = (vec![0], vec![]);
+    for l in lists {
+        all.extend(l.chunks(2).map(|c| [c[0], c.get(1).copied().unwrap_or((0, 0.0))]));
+        start.push(all.len() as u32);
+    }
+    (start, all)
+}
+
 /// One genome, flattened for speed.
 #[derive(Default, Clone)]
 pub struct Brain {
     input_start: Vec<u32>,
-    input: Vec<(u32, f32)>,
-    gap_start: Vec<u32>,
-    gap: Vec<(u32, f32)>,
+    input: Vec<[(u32, f32); 2]>,
     bias: Vec<f32>,
     hold: Vec<f32>,
     rate: Vec<f32>,
     jitter: Vec<f32>,
     decay: Vec<f32>,
-    muscle: Vec<(u32, u32, f32)>,
+    muscle_start: Vec<u32>,
+    muscle: Vec<[(u32, f32); 2]>,
     muscle_bias: Vec<f32>,
     organ: Vec<(u32, u32, f32)>,
     organ_bias: [f32; 3],
     amine_from: Vec<(u32, u32, f32)>,
-    amine_to: Vec<(u32, u32, f32)>,
+    mood_start: Vec<u32>,
+    mood: Vec<[(u32, f32); 2]>,
     sense: Vec<(u32, u32, f32)>,
     feel: Vec<(u32, u32, u32, f32)>,
     /// Per-step adaptation of salt, smell and temperature sense.
@@ -478,13 +481,14 @@ impl Brain {
 #[derive(Clone)]
 pub struct Mind<const L: usize> {
     pub level: [F<L>; SLOTS],
-    pub fire: [F<L>; SLOTS],
+    /// Output of each neuron, then the level each had, so one list can name both.
+    pub fire: [F<L>; 2 * SLOTS],
     pub muscle: [F<L>; MUSCLES],
     pub organ: [F<L>; 3],
     /// Outside current into single neurons, like optogenetics.
     pub inject: Vec<(usize, F<L>)>,
     /// Level of each chemical in `CHEMICALS`.
-    pub chemical: [F<L>; POOLS],
+    pub chemical: [F<L>; POOLS.next_power_of_two()],
     mood: Box<[F<L>; NEURONS]>,
     tick: u32,
     /// Zero silences a neuron.
@@ -495,11 +499,11 @@ impl<const L: usize> Default for Mind<L> {
     fn default() -> Self {
         Self {
             level: [[0.0; L]; SLOTS],
-            fire: [[0.0; L]; SLOTS],
+            fire: [[0.0; L]; 2 * SLOTS],
             muscle: [[0.0; L]; MUSCLES],
             organ: [[0.0; L]; 3],
             inject: vec![],
-            chemical: [[0.0; L]; POOLS],
+            chemical: [[0.0; L]; POOLS.next_power_of_two()],
             mood: Box::new([[0.0; L]; NEURONS]),
             tick: 0,
             alive: [1.0; NEURONS],
@@ -509,23 +513,17 @@ impl<const L: usize> Default for Mind<L> {
 
 /// Adds up weighted inputs. Two running sums keep the CPU from waiting on each addition.
 #[inline(always)]
-fn gather<const L: usize>(edges: &[(u32, f32)], from: &[F<L>; SLOTS], out: &mut F<L>) {
+fn gather<const L: usize, const N: usize>(pairs: &[[(u32, f32); 2]], from: &[F<L>; N], out: &mut F<L>) {
+    const { assert!(N.is_power_of_two()) };
     let mut a = *out;
     let mut c = [0.0f32; L];
-    let (pairs, rest) = edges.as_chunks::<2>();
     for &[(i, u), (j, w)] in pairs {
-        let (f, g) = (&from[i as usize % SLOTS], &from[j as usize % SLOTS]);
+        let (f, g) = (&from[i as usize % N], &from[j as usize % N]);
         for l in 0..L {
             a[l] = ma(u, f[l], a[l]);
         }
         for l in 0..L {
             c[l] = ma(w, g[l], c[l]);
-        }
-    }
-    for &(i, u) in rest {
-        let f = &from[i as usize % SLOTS];
-        for l in 0..L {
-            a[l] = ma(u, f[l], a[l]);
         }
     }
     *out = map(|l| a[l] + c[l]);
@@ -534,9 +532,9 @@ fn gather<const L: usize>(edges: &[(u32, f32)], from: &[F<L>; SLOTS], out: &mut 
 impl<const L: usize> Mind<L> {
     pub fn step(&mut self, b: &Brain, senses: &[F<L>; SENSES], curvature: &[F<L>; JOINTS], noise: &mut Noise<L>) {
         for i in 0..NEURONS {
-            for l in 0..L {
-                self.fire[i][l] = self.alive[i] * release(self.level[i][l]);
-            }
+            let level = self.level[i];
+            self.fire[i] = map(|l| self.alive[i] * release(level[l]));
+            self.fire[SLOTS + i] = level;
         }
         let mut drive = [[0.0f32; L]; NEURONS];
         for &(s, i, w) in &b.sense {
@@ -561,27 +559,21 @@ impl<const L: usize> Mind<L> {
         }
         self.tick += 1;
 
-        let was = self.level;
         for i in 0..NEURONS {
             let mut v = drive[i];
             gather(&b.input[b.input_start[i] as usize..b.input_start[i + 1] as usize], &self.fire, &mut v);
-            gather(&b.gap[b.gap_start[i] as usize..b.gap_start[i + 1] as usize], &was, &mut v);
             let n = noise.next();
             for l in 0..L {
                 let x = v[l] + self.mood[i][l] + b.bias[i] + b.hold[i] * self.fire[i][l];
-                self.level[i][l] = (was[i][l] + b.rate[i] * x) * b.decay[i] + b.jitter[i] * n[l];
+                self.level[i][l] = (self.fire[SLOTS + i][l] + b.rate[i] * x) * b.decay[i] + b.jitter[i] * n[l];
             }
         }
 
-        let mut pull = [[0.0f32; L]; MUSCLES];
-        for &(i, m, w) in &b.muscle {
-            for l in 0..L {
-                pull[m as usize][l] = ma(w, self.fire[i as usize][l], pull[m as usize][l]);
-            }
-        }
         for m in 0..MUSCLES {
+            let mut pull = [b.muscle_bias[m]; L];
+            gather(&b.muscle[b.muscle_start[m] as usize..b.muscle_start[m + 1] as usize], &self.fire, &mut pull);
             for l in 0..L {
-                let want = (pull[m][l] + b.muscle_bias[m]).clamp(0.0, 1.0);
+                let want = pull[l].clamp(0.0, 1.0);
                 self.muscle[m][l] += DT / MUSCLE_TAU * (want - self.muscle[m][l]);
             }
         }
@@ -612,11 +604,10 @@ impl<const L: usize> Mind<L> {
                 self.chemical[m][l] += DT * MOOD_EVERY as f32 / tau * (pool[m][l] - self.chemical[m][l]);
             }
         }
-        *self.mood = [[0.0; L]; NEURONS];
-        for &(m, i, w) in &b.amine_to {
-            for l in 0..L {
-                self.mood[i as usize][l] = ma(w, self.chemical[m as usize][l], self.mood[i as usize][l]);
-            }
+        for i in 0..NEURONS {
+            let mut v = [0.0; L];
+            gather(&b.mood[b.mood_start[i] as usize..b.mood_start[i + 1] as usize], &self.chemical, &mut v);
+            self.mood[i] = v;
         }
     }
 
