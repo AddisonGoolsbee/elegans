@@ -128,15 +128,19 @@ impl<const L: usize> Body<L> {
         }
         for i in 0..LINKS {
             for j in i + APART..LINKS {
+                let x: F<L> = map(|l| front[i][0][l] - front[j][0][l]);
+                let y: F<L> = map(|l| front[i][1][l] - front[j][1][l]);
+                let near = (0..L).fold(f32::MAX, |a, l| a.min(x[l] * x[l] + y[l] * y[l]));
+                if near > 4.0 * RADIUS * RADIUS {
+                    continue;
+                }
                 for l in 0..L {
-                    let (x, y) = (front[i][0][l] - front[j][0][l], front[i][1][l] - front[j][1][l]);
-                    let far = (x * x + y * y).sqrt().max(1e-4);
-                    let deep = (2.0 * RADIUS - far).max(0.0);
-                    let push = 0.3 * drag[l] * LINK / dt * deep / far;
-                    self.touch[i][0][l] += push * x;
-                    self.touch[i][1][l] += push * y;
-                    self.touch[j][0][l] -= push * x;
-                    self.touch[j][1][l] -= push * y;
+                    let far = (x[l] * x[l] + y[l] * y[l]).sqrt().max(1e-4);
+                    let push = 0.3 * drag[l] * LINK / dt * (2.0 * RADIUS - far).max(0.0) / far;
+                    self.touch[i][0][l] += push * x[l];
+                    self.touch[i][1][l] += push * y[l];
+                    self.touch[j][0][l] -= push * x[l];
+                    self.touch[j][1][l] -= push * y[l];
                 }
             }
         }

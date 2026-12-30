@@ -581,11 +581,15 @@ impl<const L: usize> Mind<L> {
             let mut v = drive[i];
             gather(&b.input[b.input_start[i] as usize..b.input_start[i + 1] as usize], &self.fire, &mut v);
             let n = noise.next();
+            // Read once out here, or the compiler won't turn the loop into SIMD.
+            let (mood, fire, was) = (self.mood[i], self.fire[i], self.fire[SLOTS + i]);
+            let (tired, level) = (&mut self.tired[i], &mut self.level[i]);
+            let (bias, hold, fatigue, rest) = (b.bias[i], b.hold[i], b.fatigue[i], b.rest[i]);
+            let (rate, decay, jitter) = (b.rate[i], b.decay[i], b.jitter[i]);
             for l in 0..L {
-                let x = v[l] + self.mood[i][l] + b.bias[i] + b.hold[i] * self.fire[i][l]
-                    - b.fatigue[i] * (self.tired[i][l] - 0.5);
-                self.tired[i][l] += b.rest[i] * (self.fire[i][l] - self.tired[i][l]);
-                self.level[i][l] = (self.fire[SLOTS + i][l] + b.rate[i] * x) * b.decay[i] + b.jitter[i] * n[l];
+                let x = v[l] + mood[l] + bias + hold * fire[l] - fatigue * (tired[l] - 0.5);
+                tired[l] += rest * (fire[l] - tired[l]);
+                level[l] = (was[l] + rate * x) * decay + jitter * n[l];
             }
         }
 
