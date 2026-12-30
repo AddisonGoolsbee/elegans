@@ -3,6 +3,7 @@ use rayon::prelude::*;
 use worm::{brain::Anatomy, cma::Cma, evolve::*, life::*, rng::Mt};
 
 fn main() {
+    let first_seed: u32 = std::env::args().nth(2).map_or(300, |x| x.parse().unwrap());
     let a = Anatomy::load();
     let base = Genome::read(&a, std::env::args().nth(1).unwrap().as_ref());
     let at = a.at;
@@ -31,6 +32,18 @@ fn main() {
     for k in 0..3 {
         knobs.push((format!("feel {k}"), vec![at.feel + k], 8.0));
     }
+    for (k, x) in ["SMD", "RMD", "RME"].iter().enumerate() {
+        knobs.push((format!("feel {x}"), vec![at.feel + 3 + k + (k / 2)], 3.0));
+        knobs.push((format!("bias {x}"), vec![at.bias + a.class_id(x)], 0.7));
+        knobs.push((format!("muscle {x}"), vec![at.muscle + a.class_id(x)], 0.5));
+    }
+    for (x, y) in [("RIM", "SMD"), ("RIM", "RMD"), ("AVA", "SMD"), ("AVE", "RMD"), ("PVC", "AVD"), ("AVD", "PVC"), ("PLM", "PVC")] {
+        let g: Vec<usize> = a.link_genes(x, y);
+        if !g.is_empty() {
+            knobs.push((format!("{x}>{y}"), g, 1.0));
+        }
+    }
+    knobs.push(("tail touch gain".into(), vec![at.sense + 12], 1.0));
     knobs.push(("head touch gain".into(), vec![at.sense + 11], 1.0));
     println!("{} knobs", knobs.len());
     let build = |v: &[f64]| {
@@ -47,15 +60,15 @@ fn main() {
     println!("start {:.2}", judge(&vec![0.0; knobs.len()], &[1, 2, 3, 4]));
     let mut best = f64::MIN;
     for run in 0..5 {
-        let mut r = Mt::new(300 + run);
-        let picks: Vec<Vec<f64>> = (0..1200).map(|_| (0..knobs.len()).map(|_| r.normal()).collect()).collect();
+        let mut r = Mt::new(first_seed + run);
+        let picks: Vec<Vec<f64>> = (0..2500).map(|_| (0..knobs.len()).map(|_| r.normal()).collect()).collect();
         let mut first: Vec<(f64, Vec<f64>)> = picks.into_par_iter().map(|v| (judge(&v, &[run]), v)).collect();
         first.sort_by(|x, y| y.0.total_cmp(&x.0));
         let mut c = Cma::new(first[0].1.clone(), 0.35, 48);
-        for _ in 0..130 {
+        for _ in 0..350 {
             let pop = c.ask(&mut r);
             let s = [r.next_u32(), r.next_u32()];
-            let f: Vec<f64> = pop.par_iter().map(|v| judge(v, &s) - 0.01 * v.iter().map(|x| x * x).sum::<f64>() / v.len() as f64).collect();
+            let f: Vec<f64> = pop.par_iter().with_max_len(1).map(|v| judge(v, &s) - 0.01 * v.iter().map(|x| x * x).sum::<f64>() / v.len() as f64).collect();
             c.tell(&f);
         }
         let m = c.mean();

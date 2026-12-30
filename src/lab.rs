@@ -1,5 +1,5 @@
 //! Experiments on a finished worm, set up like the published ones.
-use crate::body::JOINTS;
+use crate::body::{JOINTS, Wave};
 use crate::brain::{Anatomy, Brain, DT, Sense};
 use crate::life::{LANES, Score, live, plate_of, setup};
 use crate::dish::Dish;
@@ -35,15 +35,20 @@ pub fn gait(b: &Brain, dish: &Dish<LANES, 1>, dead: &[usize], hunger: f32, secon
             dead.iter().for_each(|&i| w.mind.alive[i] = 0.0);
             let mut slow = [0.0f32; LANES];
             let mut lean = [0.0f32; LANES];
+            let mut drift = [0.0f32; LANES];
+            let mut recent = Wave::<LANES>::new();
             let mut bent = [false; LANES];
             let mut state = [0i32; LANES];
             // forward sum, count, bouts; reverse sum, count, bouts; strides; bend; pace; steps
             let mut t = [0.0f32; 11];
             for k in 0..(seconds / DT) as usize {
                 w.hunger = [hunger; LANES];
+                let before = w.body.curvature;
                 w.step(b, dish);
+                recent.watch(&before, &w.body.curvature, 1.0 - DT / 1.0);
                 for l in 0..LANES {
                     slow[l] += DT / 0.5 * (w.body.speed[l] - slow[l]);
+                    drift[l] += DT / 1.5 * (w.body.speed[l] - drift[l]);
                     let c = w.body.curvature[12][l];
                     lean[l] += DT / 3.0 * (c - lean[l]);
                     if k < 1000 {
@@ -55,10 +60,17 @@ pub fn gait(b: &Brain, dish: &Dish<LANES, 1>, dead: &[usize], hunger: f32, secon
                     } else if c - lean[l] < -1.0 {
                         bent[l] = false;
                     }
-                    let now = if slow[l] > MOVING { 1 } else if slow[l] < -MOVING { -1 } else { 0 };
+                    let wave = recent.overall(l);
+                    let now = if drift[l] > MOVING && wave > 0.0 {
+                        1
+                    } else if drift[l] < -0.6 * MOVING && wave < -0.3 {
+                        -1
+                    } else {
+                        0
+                    };
                     if now != 0 {
                         let o = if now == 1 { 0 } else { 3 };
-                        t[o] += slow[l];
+                        t[o] += drift[l];
                         t[o + 1] += 1.0;
                         if state[l] != now {
                             t[o + 2] += 1.0;

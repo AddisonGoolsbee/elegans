@@ -6,7 +6,8 @@ pub const LINKS: usize = 25;
 pub const JOINTS: usize = LINKS - 1;
 pub const LINK: f32 = 1.0 / LINKS as f32;
 
-/// Fang-Yen et al. 2010: 9.5e-14 N m^2, and an upper bound of 5e-16 N m^2 s.
+/// Bending stiffness inside the wide published range, 7.5e-16 to 2.6e-12 N m^2, and body viscosity
+/// of 5e-16 N m^2 s, both as collected in Johnson, Lewis & Guy, arXiv 2006.10122.
 const STIFFNESS: f32 = 0.095;
 const VISCOSITY: f32 = 5e-4;
 /// Curvature a fully contracted side settles at, per mm.
@@ -236,5 +237,52 @@ impl<const L: usize> Body<L> {
             let (dx, dy) = (self.center[0][l] - was[0][l], self.center[1][l] - was[1][l]);
             self.speed[l] = (dx * ax[l] + dy * ay[l]) / (n * dt);
         }
+    }
+}
+
+pub const PARTS: usize = 3;
+
+/// Which way bends travel along the front, middle and rear of the body. A traveling wave has slope
+/// and rate of change locked together, a rocking body does not.
+#[derive(Clone, Copy)]
+pub struct Wave<const L: usize> {
+    push: [F<L>; PARTS],
+    slope: [F<L>; PARTS],
+    rate: [F<L>; PARTS],
+}
+
+impl<const L: usize> Wave<L> {
+    pub fn new() -> Self {
+        Self { push: [[0.0; L]; PARTS], slope: [[0.0; L]; PARTS], rate: [[0.0; L]; PARTS] }
+    }
+
+    /// `keep` is how much of the past stays: 1 to sum everything, less for a running view.
+    pub fn watch(&mut self, before: &[F<L>; JOINTS], now: &[F<L>; JOINTS], keep: f32) {
+        for p in 0..PARTS {
+            for l in 0..L {
+                self.push[p][l] *= keep;
+                self.slope[p][l] *= keep;
+                self.rate[p][l] *= keep;
+            }
+        }
+        for j in 1..JOINTS - 1 {
+            let p = (j - 1) * PARTS / (JOINTS - 2);
+            for l in 0..L {
+                let slope = now[j + 1][l] - now[j - 1][l];
+                let rate = 100.0 * (now[j][l] - before[j][l]);
+                self.push[p][l] -= slope * rate;
+                self.slope[p][l] += slope * slope;
+                self.rate[p][l] += rate * rate;
+            }
+        }
+    }
+
+    /// 1 for a clean head-to-tail wave, 0 for rocking, -1 for tail-to-head.
+    pub fn way(&self, part: usize, l: usize) -> f32 {
+        self.push[part][l] / (self.slope[part][l] * self.rate[part][l] + 1e-6).sqrt()
+    }
+
+    pub fn overall(&self, l: usize) -> f32 {
+        (0..PARTS).map(|p| self.way(p, l)).sum::<f32>() / PARTS as f32
     }
 }

@@ -172,6 +172,8 @@ pub struct Offsets {
     pub bias: usize,
     pub tau: usize,
     pub hold: usize,
+    pub fatigue: usize,
+    pub rest: usize,
     pub amine: usize,
     pub peptide: usize,
     pub sense: usize,
@@ -239,6 +241,8 @@ impl Anatomy {
             bias: take(n_class),
             tau: take(n_class),
             hold: take(n_class),
+            fatigue: take(n_class),
+            rest: take(n_class),
             amine: take(data.amines.len()),
             peptide: take(data.peptides.len()),
             sense: take(SENSES),
@@ -272,7 +276,7 @@ impl Anatomy {
         let a = self.at;
         let starts = [
             ("synapse", a.synapse), ("gap", a.gap), ("muscle", a.muscle), ("organ", a.organ),
-            ("organ_bias", a.organ_bias), ("bias", a.bias), ("tau", a.tau), ("hold", a.hold), ("amine", a.amine),
+            ("organ_bias", a.organ_bias), ("bias", a.bias), ("tau", a.tau), ("hold", a.hold), ("fatigue", a.fatigue), ("rest", a.rest), ("amine", a.amine),
             ("peptide", a.peptide), ("sense", a.sense), ("feel", a.feel), ("adapt", a.adapt),
         ];
         let ends = starts.iter().skip(1).map(|s| s.1).chain([a.len]);
@@ -292,6 +296,10 @@ impl Anatomy {
             .collect();
         v.dedup();
         v
+    }
+
+    pub fn amine_genes(&self, amine: &str) -> Vec<usize> {
+        self.data.amines.iter().enumerate().filter(|(_, x)| x.amine == amine).map(|(k, _)| self.at.amine + k).collect()
     }
 
     pub fn gap_genes(&self, x: &str, y: &str) -> Vec<usize> {
@@ -369,6 +377,8 @@ impl Anatomy {
             let rate = DT / (0.1 * g[at.tau + c].clamp(-1.2, 3.0).exp());
             b.bias.push(g[at.bias + c] - expected[i] - 0.5 * hold);
             b.hold.push(hold);
+            b.fatigue.push(g[at.fatigue + c].max(0.0));
+            b.rest.push(DT / g[at.rest + c].clamp(-2.0, 3.5).exp());
             b.rate.push(rate);
             b.jitter.push(NOISE * rate.sqrt());
             b.decay.push(1.0 / (1.0 + rate * (1.0 + leak[i])));
@@ -452,6 +462,9 @@ pub struct Brain {
     input: Vec<[(u32, f32); 2]>,
     bias: Vec<f32>,
     hold: Vec<f32>,
+    /// How much steady firing wears a neuron down, and how fast.
+    fatigue: Vec<f32>,
+    rest: Vec<f32>,
     rate: Vec<f32>,
     jitter: Vec<f32>,
     decay: Vec<f32>,
@@ -487,6 +500,7 @@ pub struct Mind<const L: usize> {
     pub organ: [F<L>; 3],
     /// Outside current into single neurons, like optogenetics.
     pub inject: Vec<(usize, F<L>)>,
+    tired: Box<[F<L>; NEURONS]>,
     /// Level of each chemical in `CHEMICALS`.
     pub chemical: [F<L>; POOLS.next_power_of_two()],
     mood: Box<[F<L>; NEURONS]>,
@@ -503,6 +517,7 @@ impl<const L: usize> Default for Mind<L> {
             muscle: [[0.0; L]; MUSCLES],
             organ: [[0.0; L]; 3],
             inject: vec![],
+            tired: Box::new([[0.5; L]; NEURONS]),
             chemical: [[0.0; L]; POOLS.next_power_of_two()],
             mood: Box::new([[0.0; L]; NEURONS]),
             tick: 0,
@@ -564,7 +579,9 @@ impl<const L: usize> Mind<L> {
             gather(&b.input[b.input_start[i] as usize..b.input_start[i + 1] as usize], &self.fire, &mut v);
             let n = noise.next();
             for l in 0..L {
-                let x = v[l] + self.mood[i][l] + b.bias[i] + b.hold[i] * self.fire[i][l];
+                let x = v[l] + self.mood[i][l] + b.bias[i] + b.hold[i] * self.fire[i][l]
+                    - b.fatigue[i] * (self.tired[i][l] - 0.5);
+                self.tired[i][l] += b.rest[i] * (self.fire[i][l] - self.tired[i][l]);
                 self.level[i][l] = (self.fire[SLOTS + i][l] + b.rate[i] * x) * b.decay[i] + b.jitter[i] * n[l];
             }
         }
