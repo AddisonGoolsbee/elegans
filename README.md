@@ -16,7 +16,7 @@ It can't smell, eat or feel touch yet. It loops around the salt once it arrives,
 ### Real, guessed and missing
 
 - Real: each neuron's position and shape on the page, which neurons connect, how many synapses, which muscles each one drives, most excitatory/inhibitory signs, published estimates of agar drag.
-- Set by training: connection strengths, neuron time constants, and the sign of about a third of the chemical connections.
+- Set by training: connection strengths, neuron time constants, and the sign of about half of the chemical connections.
 - Guessed: how strongly each sense responds, how head neurons feel the body bend, how much force muscle loses when it shortens fast, how hungry work makes the worm, how far food smell carries, how fast it can steer.
 - Missing: light, humidity, pheromones, most neuropeptides, the third dimension. Throat, egg laying and gut are one number each.
 

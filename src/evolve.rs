@@ -13,6 +13,9 @@ type Sections = BTreeMap<String, Vec<f32>>;
 
 #[derive(Serialize, Deserialize)]
 struct Saved {
+    /// Files from before wiring 2 don't say.
+    #[serde(default)]
+    wiring: u32,
     generation: usize,
     genes: Sections,
     history: Vec<(usize, Sections)>,
@@ -34,6 +37,7 @@ impl Genome {
     /// Sections the file lacks, or that changed size, keep their starting values.
     pub fn read(a: &Anatomy, path: &Path) -> Self {
         let s: Saved = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        assert_eq!(s.wiring, a.wiring(), "{} was trained on another wiring", path.display());
         let load = |m: &Sections| {
             let mut g = a.start.clone();
             for (name, r) in a.sections() {
@@ -58,6 +62,7 @@ impl Genome {
             a.sections().into_iter().map(|(n, r)| (n.to_string(), g[r].iter().map(round).collect())).collect()
         };
         let out = Saved {
+            wiring: a.wiring(),
             generation: self.generation,
             genes: save(&self.genes),
             history: self.history.iter().map(|(g, v)| (*g, save(v))).collect(),

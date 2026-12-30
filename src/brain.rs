@@ -28,6 +28,7 @@ const MOOD_EVERY: u32 = 10;
 
 #[derive(Deserialize)]
 struct Data {
+    version: u32,
     neurons: Vec<Neuron>,
     muscles: Vec<String>,
     chemical: Vec<(usize, usize, f32, f32)>,
@@ -282,6 +283,11 @@ impl Anatomy {
         };
         a.set_start();
         a
+    }
+
+    /// Which wiring the genes belong to. The same number of genes can mean different things.
+    pub fn wiring(&self) -> u32 {
+        self.data.version
     }
 
     /// Genome sections by name, so saved worms survive new parts being added.

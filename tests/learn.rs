@@ -18,7 +18,7 @@ fn slopes_match_small_changes() {
         .filter(|s| s.0 == "fatigue")
         .for_each(|s| g[s.1.clone()].iter_mut().for_each(|x| *x = x.max(0.05)));
     // An even and an odd batch, which have different tasks. Each asks for everything within 14 s.
-    for (dishes, name) in [6, 21]
+    for (dishes, name) in [6, 25]
         .into_iter()
         .flat_map(|d| ["shape", "straight", "salt", "back", "joints", "turn", "heed"].map(|n| (d, n)))
     {
@@ -31,18 +31,17 @@ fn slopes_match_small_changes() {
         for seed in 0..12 {
             let mut r = Mt::new(seed);
             let e: Vec<f32> = g.iter().map(|_| r.normal() as f32).collect();
-            let at = |s: f32| {
-                let x: Vec<f32> = g.iter().zip(&e).map(|(g, e)| g + s * e).collect();
-                live(&a.compile(&x), &set, SECONDS).values()[term]
-            };
+            let moved = |s: f32| -> Vec<f32> { g.iter().zip(&e).map(|(g, e)| g + s * e).collect() };
             // Several step sizes, because rounding swamps the small ones, and the large ones tip a worm
-            // into backing up or out of it.
-            let measured = NUDGES
-                .map(|n| (at(n) - at(-n)) / (2.0 * n))
-                .iter()
-                .sum::<f32>()
-                / NUDGES.len() as f32;
-            let told: f32 = slope.iter().zip(&e).map(|(s, e)| s * e).sum();
+            // into backing up or out of it. Large genes round their step, so slopes follow the real one.
+            let (mut measured, mut told) = (0.0, 0.0);
+            for n in NUDGES {
+                let (up, down) = (moved(n), moved(-n));
+                let score = |g: &[f32]| live(&a.compile(g), &set, SECONDS).values()[term];
+                let share = 1.0 / (2.0 * n * NUDGES.len() as f32);
+                measured += share * (score(&up) - score(&down));
+                told += share * slope.iter().zip(up.iter().zip(&down)).map(|(s, (u, d))| s * (u - d)).sum::<f32>();
+            }
             off += (measured - told).powi(2);
             size += measured * measured;
         }
