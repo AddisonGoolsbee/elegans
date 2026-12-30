@@ -47,7 +47,7 @@ pub fn thickness(s: f32) -> f32 {
     head * tail
 }
 
-fn joint_stiffness() -> [f32; JOINTS] {
+pub fn joint_stiffness() -> [f32; JOINTS] {
     std::array::from_fn(|i| thickness((i + 1) as f32 * LINK).powi(3).max(0.15) * STIFFNESS / LINK)
 }
 

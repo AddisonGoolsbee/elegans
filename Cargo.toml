@@ -1,17 +1,17 @@
 [package]
-name = "evolved-worm"
+name = "elegans"
 version = "0.1.0"
 edition = "2024"
 publish = false
 license = "MIT"
-description = "A simulated C. elegans: body, dish and nervous system"
-repository = "https://github.com/AddisonGoolsbee/evolved-worm"
+description = "A simulation of the worm C. elegans: body, senses and all 302 neurons"
+repository = "https://github.com/AddisonGoolsbee/elegans"
 
 [lib]
 name = "worm"
 
 [[bin]]
-name = "worm"
+name = "elegans"
 path = "src/main.rs"
 
 [dependencies]

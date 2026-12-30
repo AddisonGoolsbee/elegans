@@ -1,6 +1,6 @@
 //! Evolution strategies: try pairs of opposite random tweaks, move toward the ones that did better.
 use crate::brain::Anatomy;
-use crate::life::{Score, live, setup};
+use crate::life::{Score, TERMS, live, setup};
 use crate::rng::Mt;
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -27,7 +27,9 @@ impl Genome {
             genes: round(&self.genes),
             history: self.history.iter().map(|(g, v)| (*g, round(v))).collect(),
         };
-        std::fs::write(path, serde_json::to_string(&out).unwrap()).unwrap();
+        let part = path.with_extension("part");
+        std::fs::write(&part, serde_json::to_string(&out).unwrap()).unwrap();
+        std::fs::rename(part, path).unwrap();
     }
 }
 
@@ -44,9 +46,9 @@ pub struct Plan {
 pub fn examine(a: &Anatomy, genes: &[f32], seeds: std::ops::Range<u32>, seconds: f32) -> Score {
     let b = a.compile(genes);
     let n = seeds.len() as f32;
-    let all: Vec<[f32; 10]> = seeds.into_par_iter().map(|s| live(&b, &setup(s), seconds).values()).collect();
-    let mut sum = [0.0; 10];
-    all.iter().for_each(|v| (0..10).for_each(|i| sum[i] += v[i] / n));
+    let all: Vec<[f32; TERMS]> = seeds.into_par_iter().map(|s| live(&b, &setup(s), seconds).values()).collect();
+    let mut sum = [0.0; TERMS];
+    all.iter().for_each(|v| (0..TERMS).for_each(|i| sum[i] += v[i] / n));
     Score::from_values(sum)
 }
 

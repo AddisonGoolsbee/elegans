@@ -1,5 +1,5 @@
 //! One minute in 16 dishes: what a genome is scored on.
-use crate::body::{AGAR, WATER};
+use crate::body::{AGAR, JOINTS, LINK, MAX_CURVATURE, WATER, joint_stiffness};
 use crate::brain::{Brain, DT};
 use crate::dish::{Blob, Dish, PLATE};
 use crate::lanes::{F, map};
@@ -25,6 +25,12 @@ pub const TASKS: [Task; LANES] = [
     Salt, Salt, Salt, Salt, Food, Food, Food, Food, Repellent, Repellent, Heat, Heat, Touch, Touch, Bare, Bare,
 ];
 
+pub const TERMS: usize = 12;
+/// What a nanojoule per second of muscle work costs in score.
+const WORK_PRICE: f32 = 0.08;
+/// Roberts et al. 2016, controls: 0.26 to 0.36 strides a second on bare agar.
+const STRIDE: f32 = 0.31;
+
 /// Sums over the lanes of each task, each roughly -1 to 1.
 #[derive(Clone, Copy, Default, Debug)]
 pub struct Score {
@@ -37,12 +43,17 @@ pub struct Score {
     pub back: f32,
     pub pump: f32,
     pub wander: f32,
-    pub effort: f32,
+    /// Closeness to the measured stride rate, 0 is exact.
+    pub rhythm: f32,
+    /// Share of the body that takes part in the bending.
+    pub whole: f32,
+    /// Mechanical work by the muscles, nJ/s.
+    pub work: f32,
 }
 
 impl Score {
     pub fn total(&self, seeking: f32) -> f32 {
-        2.0 * self.crawl - 0.3 * self.effort
+        2.0 * self.crawl + 0.6 * self.rhythm + 1.0 * self.whole - WORK_PRICE * self.work
             + seeking
                 * (1.5 * self.salt
                     + 2.0 * self.food
@@ -54,20 +65,20 @@ impl Score {
                     + 0.5 * self.wander)
     }
 
-    pub fn names() -> [&'static str; 10] {
-        ["crawl", "salt", "food", "repellent", "heat", "front", "back", "pump", "wander", "effort"]
+    pub fn names() -> [&'static str; TERMS] {
+        ["crawl", "salt", "food", "repellent", "heat", "front", "back", "pump", "wander", "rhythm", "whole", "work"]
     }
 
-    pub fn values(&self) -> [f32; 10] {
+    pub fn values(&self) -> [f32; TERMS] {
         [
             self.crawl, self.salt, self.food, self.repellent, self.heat, self.front, self.back, self.pump,
-            self.wander, self.effort,
+            self.wander, self.rhythm, self.whole, self.work,
         ]
     }
 
-    pub fn from_values(v: [f32; 10]) -> Self {
-        let [crawl, salt, food, repellent, heat, front, back, pump, wander, effort] = v;
-        Self { crawl, salt, food, repellent, heat, front, back, pump, wander, effort }
+    pub fn from_values(v: [f32; TERMS]) -> Self {
+        let [crawl, salt, food, repellent, heat, front, back, pump, wander, rhythm, whole, work] = v;
+        Self { crawl, salt, food, repellent, heat, front, back, pump, wander, rhythm, whole, work }
     }
 }
 
@@ -143,16 +154,24 @@ pub fn live(b: &Brain, set: &Setup, seconds: f32) -> Score {
     let (mut pump_on, mut pump_off, mut on) = ([0.0f32; LANES], [0.0f32; LANES], [0.0f32; LANES]);
     let (mut fled, mut sped) = ([0.0f32; LANES], [0.0f32; LANES]);
     let mut work = 0.0;
+    let stiff = joint_stiffness();
+    let mut strides = [0.0f32; LANES];
+    let mut bent = [false; LANES];
+    let watch = [2, 7, 12, 17];
+    let mut bend = [[0.0f32; LANES]; 4];
+    let mut bend2 = [[0.0f32; LANES]; 4];
     for k in 0..steps {
         let t = k as f32 * DT;
         for side in 0..2 {
             w.poke[side] = map(|l| if (0.0..0.5).contains(&(t - set.pokes[side][l])) { 1.0 } else { 0.0 });
         }
-        let before = w.mind.muscle;
+        let before = w.body.curvature;
         w.step(b, d);
-        for (a, b) in w.mind.muscle.iter().zip(&before) {
+        let pull = w.mind.pull();
+        for j in 0..JOINTS {
+            let k = stiff[j] * LINK * LINK * MAX_CURVATURE;
             for l in 0..LANES {
-                work += (a[l] - b[l]) * (a[l] - b[l]);
+                work += (k * pull[j][l] * (w.body.curvature[j][l] - before[j][l])).max(0.0);
             }
         }
         for l in 0..LANES {
@@ -162,6 +181,22 @@ pub fn live(b: &Brain, set: &Setup, seconds: f32) -> Score {
             continue;
         }
         let [cx, cy] = &w.body.center;
+        for (n, &j) in watch.iter().enumerate() {
+            for l in 0..LANES {
+                let c = w.body.curvature[j][l];
+                bend[n][l] += c;
+                bend2[n][l] += c * c;
+            }
+        }
+        for l in 0..LANES {
+            let c = w.body.curvature[12][l];
+            if !bent[l] && c > 1.0 {
+                bent[l] = true;
+                strides[l] += 1.0;
+            } else if c < -1.0 {
+                bent[l] = false;
+            }
+        }
         for l in 0..LANES {
             let since = [t - set.pokes[0][l], t - set.pokes[1][l]];
             let reacting = since.iter().any(|s| (0.3..3.5).contains(s));
@@ -223,7 +258,7 @@ pub fn live(b: &Brain, set: &Setup, seconds: f32) -> Score {
     }
     let crawling = (0..LANES).filter(|&l| TASKS[l] != Food);
     Score {
-        crawl: crawling.clone().map(|l| travel[l] / steps / CRUISE).sum::<f32>() / crawling.count() as f32,
+        crawl: crawling.clone().map(|l| travel[l] / steps / CRUISE).sum::<f32>() / crawling.clone().count() as f32,
         salt: mean(Salt, &|l| goal[l] / late[l]),
         food: mean(Food, &|l| goal[l] / late[l]),
         repellent: mean(Repellent, &|l| (4.0 * goal[l] / steps).max(-1.0)),
@@ -233,7 +268,20 @@ pub fn live(b: &Brain, set: &Setup, seconds: f32) -> Score {
         pump,
         // Real worms spend about 16% of the time backing up (Roberts et al. 2016).
         wander: mean(Bare, &|l| -((back_time[l] / steps - 0.16).abs() / 0.16).min(1.0)),
-        effort: work / (LANES as f32 * steps * DT) / 10.0,
+        rhythm: crawling
+            .clone()
+            .map(|l| -((strides[l] / (steps * DT)).max(0.03) / STRIDE).ln().abs().min(2.0))
+            .sum::<f32>()
+            / crawling.count() as f32,
+        whole: (0..4 * LANES)
+            .map(|i| {
+                let (n, l) = (i / LANES, i % LANES);
+                let mean = bend[n][l] / steps;
+                ((bend2[n][l] / steps - mean * mean).max(0.0).sqrt() / 5.0).min(1.0)
+            })
+            .sum::<f32>()
+            / (4 * LANES) as f32,
+        work: work / (LANES as f32 * seconds),
     }
 }
 
