@@ -4,13 +4,14 @@ A simulation of *C. elegans*, the 1 mm worm: its body, its senses and all 302 of
 
 Watch it: https://elegans.gools.be
 
-It does three things so far, each checked against filmed worms or with the sense behind it cut:
+It does four things so far, each checked against filmed worms or with the sense behind it cut:
 
 - Crawls with the shape, speed and stride of 12 filmed worms.
-- Finds salt by taste, steering left or right as needed. 98 to 99% of worms reach it, 8% when there is none and 6% with their taste cells killed.
+- Finds salt by taste, steering left or right as needed. 88 to 93% of worms get within 0.5 mm in 4 minutes, 6% when there is none and none with their taste cells killed.
 - Backs away from repellent on its nose with the backward wave of 40 filmed reversals, and crawls on forward once its tail is in it too.
+- Turns sharply after backing up, curling head to tail as deep as filmed worms do. 84% find salt behind a patch of repellent.
 
-It can't turn sharply, smell, eat or feel touch yet. So it loops around the salt once it arrives, and shuttles at the edge of repellent for minutes: only 27% find salt behind a patch of it. Skills come back one at a time, each once the ones before it hold up.
+It can't smell, eat or feel touch yet. It loops around the salt once it arrives, and often wanders off for good if the drop is narrow. Its sharp turns are all nearly the same size and always toward the belly, where real ones vary. Skills come back one at a time, each once the ones before it hold up.
 
 ### Real, guessed and missing
 

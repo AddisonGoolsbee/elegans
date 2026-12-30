@@ -39,6 +39,12 @@ fn drops() -> [Drop; PATCHES] {
     std::array::from_fn(|_| Drop { amount: 0.0, age: 0.0, sharp: 1.0 })
 }
 
+/// A brain starts with every cell silent and lurches as it wakes, so it gets 3 s before anyone looks.
+fn settle(s: &mut Stage) {
+    (0..300).for_each(|_| s.worm.step(&s.brain, &s.dish));
+    s.worm.time = 0.0;
+}
+
 /// Whether this worm has a sense switched on, numbered as in `Sense`.
 #[unsafe(no_mangle)]
 pub extern "C" fn sense_awake(sense: u32) -> u32 {
@@ -104,6 +110,7 @@ pub extern "C" fn stage_reset(s: &mut Stage, seed: u32) {
     s.worm.mind.alive = alive;
     s.worm.hunger = hunger;
     s.worm.mind.inject = inject;
+    settle(s);
 }
 
 /// Kinds: 0 food, 1 salt, 2 repellent. The oldest patch goes when there are too many.

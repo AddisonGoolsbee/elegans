@@ -19,7 +19,7 @@ const [T, { brainView, girth }, { dishView }, wasm, brain, shape, info] = await 
     : Promise.all([json("data/worm.json"), get("data/worm.bin").then((r) => r.arrayBuffer())]).then(([i, genes]) => ({ ...i, genes })),
 ]);
 
-const W = wasm.instance.exports, stage = W.stage_new((Math.random() * 2 ** 31) | 0);
+const W = wasm.instance.exports, seed = (Math.random() * 2 ** 31) | 0, stage = W.stage_new(seed);
 const awake = (k) => W.sense_awake(k) === 1;
 const neurons = brain.neurons.map((n) => ({ ...n, name: n.name.replace(/\/\d/, "") }));
 const N = neurons.length, M = brain.muscles.length, LINKS = 25, SENSES = 19, DT = 0.01;
@@ -177,6 +177,7 @@ function words(o) {
 
 // Run
 think();
+W.stage_reset(stage, seed);
 W.stage_hunger(stage, 0.5);
 let was = 0, owed = 0, walked = 0, spoke = -1;
 function advance(steps) {
