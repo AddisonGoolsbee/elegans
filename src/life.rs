@@ -32,12 +32,16 @@ pub enum Task {
     /// No salt to find, but the salt everywhere fades now and then. Real worms then back up and turn
     /// (Pierce-Shimomura et al. 1999), which is what brings them back to salt they have passed.
     Fade,
+    /// Touches on the front half now and then. Real worms back up (Chalfie et al. 1985).
+    Front,
+    /// Touches on the back half, some while it backs up from repellent. Real worms go forward.
+    Rear,
 }
 
 impl Task {
     /// Whether something in the dish makes the worm back up on cue.
     fn flees(self) -> bool {
-        matches!(self, Task::Drop | Task::Tail | Task::Both | Task::Fade)
+        matches!(self, Task::Drop | Task::Tail | Task::Both | Task::Fade | Task::Front | Task::Rear)
     }
 }
 
@@ -56,13 +60,15 @@ pub enum Lesson {
 }
 
 impl Lesson {
-    fn tasks(self) -> [Task; PAIR] {
+    /// Which task each pair of dishes gets. There are more than fit, so batches take turns.
+    fn tasks(self, seed: u32) -> [Task; PAIR] {
         use Task::*;
         match self {
             Lesson::Gaits => [Bare, Bare, Bare, Bare, Drop, Drop, Drop, Drop],
             Lesson::Switch => [Bare, Bare, Drop, Drop, Drop, Drop, Drop, Drop],
             Lesson::Hold => [Bare, Bare, Salt, Salt, Salt, Drop, Drop, Drop],
-            Lesson::All => [Bare, Salt, Salt, Fade, Both, Both, Drop, Tail],
+            Lesson::All if seed % 2 == 0 => [Bare, Salt, Salt, Fade, Both, Both, Drop, Tail],
+            Lesson::All => [Bare, Salt, Salt, Fade, Both, Front, Rear, Drop],
         }
     }
 
@@ -193,12 +199,13 @@ pub fn lesson(seed: u32, lesson: Lesson) -> Setup {
         let late = (u(0.2, 1.0), u(0.0, 2.0) as usize);
         let held = u(0.0, 1.0) < 0.5;
         let rate = u(0.05, 0.2);
+        let touch = u(20.0, 80.0) as usize;
         let drops = match lesson {
             Lesson::Gaits => (drops.0, usize::MAX, 0),
             Lesson::Switch | Lesson::Hold => (drops.0, DELAY + lesson.backs() * WINDOW, drops.2),
             Lesson::All => drops,
         };
-        let task = lesson.tasks()[l];
+        let task = lesson.tasks(seed)[l];
         for (l, side) in [(l, side), (l + PAIR, -side)] {
             dish.drag[0][l] *= grip;
             dish.drag[1][l] *= slip;
@@ -206,6 +213,9 @@ pub fn lesson(seed: u32, lesson: Lesson) -> Setup {
             match task {
                 Task::Drop if held => drop[l] = (drops.0, usize::MAX, drops.2),
                 Task::Drop | Task::Both => drop[l] = drops,
+                Task::Front => drop[l] = (drops.0, touch, drops.2),
+                // Long enough that only the touch can turn it around in time.
+                Task::Rear => drop[l] = (drops.0, DELAY + 3 * WINDOW / 2, drops.2),
                 Task::Fade => {
                     drop[l] = (0.0, 0, drops.2);
                     fade[l] = rate;
@@ -239,7 +249,7 @@ const LEAVING: f32 = 0.3;
 
 impl Setup {
     pub fn task(&self, l: usize) -> Task {
-        self.lesson.tasks()[l % PAIR]
+        self.lesson.tasks(self.seed)[l % PAIR]
     }
 
     fn lanes(&self, t: Task) -> impl Iterator<Item = usize> + '_ {
@@ -286,12 +296,28 @@ impl Setup {
             let (strong, long, first) = self.drop[l];
             let since = (k + DELAY).checked_sub(SETTLE_STEPS + first * WINDOW);
             let lasts = long == usize::MAX;
-            if lasts && first == 0 || since.is_some_and(|s| lasts || s % (self.every() * WINDOW) < long) {
+            if self.task(l) != Task::Front && (lasts && first == 0 || since.is_some_and(|s| lasts || s % (self.every() * WINDOW) < long)) {
                 out[0][l] = strong;
             }
             let (strong, late) = self.tail[l];
             if since.is_some_and(|s| s >= late * WINDOW) {
                 out[1][l] = strong;
+            }
+        }
+        out
+    }
+
+    /// Touches on the front and back half at a step.
+    pub fn touch(&self, k: usize) -> [Lanes; 2] {
+        let mut out = [[0.0; LANES]; 2];
+        for l in 0..LANES {
+            let (_, long, first) = self.drop[l];
+            let Some(since) = (k + DELAY).checked_sub(SETTLE_STEPS + first * WINDOW) else { continue };
+            let since = since % (self.every().min(1000) * WINDOW);
+            match self.task(l) {
+                Task::Front if since < long => out[0][l] = 1.0,
+                Task::Rear if [long, 3 * WINDOW].iter().any(|s| (*s..s + DELAY).contains(&since)) => out[1][l] = 1.0,
+                _ => {}
             }
         }
         out
@@ -331,7 +357,7 @@ impl Asks {
         let leaving = |l: usize, i: usize| i > 0 && self.far[i][l] - self.far[i - 1][l] > LEAVING;
         let free = |l: usize| matches!(set.task(l), Task::Salt | Task::Both) && (leaving(l, i) || i > 0 && leaving(l, i - 1));
         let cue: [_; LANES] = std::array::from_fn(|l| set.cue(l, i));
-        self.sharp.push(std::array::from_fn(|l| cue[l].is_none() && set.task(l) != Task::Tail));
+        self.sharp.push(std::array::from_fn(|l| cue[l].is_none() && !matches!(set.task(l), Task::Tail | Task::Front | Task::Rear)));
         let way = std::array::from_fn(|l| if cue[l] == Some(Way::Ahead) && free(l) { None } else { cue[l] });
         self.way.push(way);
     }
@@ -547,6 +573,7 @@ pub fn live(b: &Brain, set: &Setup, seconds: f32) -> Score {
     for k in 0..steps {
         d.drip = set.drip(k);
         d.salt_base = set.salt(k);
+        w.poke = set.touch(k);
         w.step(b, &d);
         if span.contains(&k) {
             let at = k - span.start;

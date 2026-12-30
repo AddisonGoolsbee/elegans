@@ -89,6 +89,7 @@ pub fn study(a: &Anatomy, genes: &[f32], set: &Setup, seconds: f32, aim: &Aim) -
     for k in 0..steps {
         d.drip = set.drip(k);
         d.salt_base = set.salt(k);
+        w.poke = set.touch(k);
         w.step(b, &d);
         shots.push(Shot::of(&w));
     }

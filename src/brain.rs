@@ -82,8 +82,15 @@ pub enum Sense {
 pub const SENSES: usize = 19;
 
 /// Senses switched on so far.
-pub const AWAKE: [Sense; 5] =
-    [Sense::SaltUp, Sense::SaltDown, Sense::Stretch, Sense::Repellent, Sense::TailRepellent];
+pub const AWAKE: [Sense; 7] = [
+    Sense::SaltUp,
+    Sense::SaltDown,
+    Sense::Stretch,
+    Sense::Repellent,
+    Sense::TailRepellent,
+    Sense::FrontTouch,
+    Sense::BackTouch,
+];
 
 const RECEPTORS: [(Sense, &[&str]); SENSES] = [
     (Sense::SaltUp, &["ASEL"]),
