@@ -8,7 +8,7 @@
 <meta name="theme-color" content="#000000">
 <link rel="canonical" href="https://elegans.gools.be/">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><path d='M3 20c5-12 9-12 13-4s8 8 13-4' fill='none' stroke='%23ffc14d' stroke-width='5' stroke-linecap='round'/></svg>">
-<link rel="stylesheet" href="style.css?v=7163ddf65a">
+<link rel="stylesheet" href="style.css?v=58d7fe1ef2">
 </head>
 <body>
 <section id="side">
@@ -18,6 +18,7 @@
   <div id="lens">
     <canvas id="dish" role="img" aria-label="The worm in its dish, seen from above"></canvas>
     <div id="scale">1 mm</div>
+    <div id="zoom"><button id="in" aria-label="Zoom in">+</button><button id="out" aria-label="Zoom out">−</button><button id="full" aria-label="Full screen">⛶</button></div>
   </div>
 
   <div class="row">
@@ -57,6 +58,7 @@
       <dl><dt>Hears from</dt><dd id="from"></dd><dt>Talks to</dt><dd id="to"></dd></dl>
       <div class="row"><button id="fire" aria-pressed="false">Fire</button><button id="mute" aria-pressed="false">Silence</button></div>
     </div>
+    <div id="meters"></div>
     <p id="now" aria-live="polite"></p>
     <ul id="key"><li class="k0">Senses</li><li class="k1">In between</li><li class="k2">Moves muscles</li><li class="k3">Throat</li><li class="dim">Brighter means firing. Click one.</li></ul>
   </div>
@@ -75,6 +77,6 @@
   </div>
   <p class="links"><a href="https://github.com/AddisonGoolsbee/elegans">Code and sources</a> <a href="v1/">The first try, 10 made-up neurons</a></p>
 </dialog>
-<script type="module" src="app.js?v=7163ddf65a"></script>
+<script type="module" src="app.js?v=58d7fe1ef2"></script>
 </body>
 </html>

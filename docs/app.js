@@ -11,8 +11,8 @@ async function fetchBrain(name) {
   return { generations: [...new Uint32Array(b, 4, n)], genes: b.slice(4 + 4 * n) };
 }
 let live = local && (await json("live/list"));
-const [T, { brainView, girth }, { dishView }, wasm, brain, shape, info] = await Promise.all([
-  import("./lib/three.js" + version), import("./brain.js" + version), import("./dish.js" + version),
+const [T, { brainView, girth }, { dishView }, { meters }, wasm, brain, shape, info] = await Promise.all([
+  import("./lib/three.js" + version), import("./brain.js" + version), import("./dish.js" + version), import("./meters.js" + version),
   WebAssembly.instantiateStreaming(get("worm.wasm")), json("data/brain.json"), json("data/shape.json"),
   local
     ? fetchBrain(live.brains[0].name).then((b) => ({ ...b, chemicals: live.chemicals }))
@@ -30,6 +30,14 @@ function look() {
   const all = new Float32Array(W.memory.buffer);
   for (const [k, n] of parts) { o[k] = all.subarray(i, i + n); i += n; }
   return o;
+}
+const around = () => new Float32Array(W.memory.buffer, W.stage_around(stage), 52);
+const FULL = [0, 60, 1];
+// Drops as they are now, soaked in and paler.
+function soaked() {
+  const a = around(), v = [];
+  for (let i = 0; i < 12; i++) { const [x, y, peak, sigma] = a.subarray(4 + 4 * i, 8 + 4 * i), kind = i < 6 ? 1 : 2; if (peak > 0) v.push({ kind, x, y, peak, sigma, full: FULL[kind] }); }
+  return v;
 }
 function think() {
   tell(null);
@@ -155,6 +163,20 @@ $("brain").addEventListener("pointermove", (e) => { hover = e.buttons || e.point
 $("brain").addEventListener("pointerleave", () => (hover = -1));
 addEventListener("keydown", (e) => { if (e.key === "Escape") choose(-1); });
 
+// Zoom and full screen
+$("dish").addEventListener("wheel", (e) => { e.preventDefault(); dish.zoomed(Math.exp(Math.max(-60, Math.min(60, e.deltaY)) * 0.006)); }, { passive: false });
+$("in").onclick = () => dish.zoomed(1 / 1.6);
+$("out").onclick = () => dish.zoomed(1.6);
+if (!document.fullscreenEnabled) $("full").remove();
+else $("full").onclick = () => (document.fullscreenElement ? document.exitFullscreen() : $("side").requestFullscreen());
+document.onfullscreenchange = () => { const on = !!document.fullscreenElement; $("full").setAttribute("aria-label", on ? "Leave full screen" : "Full screen"); on ? $("side").append($("meters"), $("now")) : $("foot").prepend($("card"), $("meters"), $("now")); };
+function ruler() {
+  const f = dish.field(), mm = [0.5, 1, 2, 5, 10].find((v) => v / f >= 0.12) ?? 10, text = `${mm} mm`;
+  $("scale").style.width = `${(100 * mm) / f}%`;
+  if ($("scale").textContent !== text) $("scale").textContent = text;
+}
+const meter = meters($("meters"), awake, brain.muscles);
+
 // Words
 const NOTICE = [[0, "ASEL", "tastes more salt"], [1, "ASER", "tastes less salt"], [2, "AWAL", "smells more food"], [3, "AWCL", "smells less food"], [5, "ASHL", "smells repellent"], [10, "FLPL", "nose bumped something"], [11, "ALML", "feels a touch"], [12, "PLML", "feels a touch"], [13, "CEPDL", "feels food underfoot"]].filter(([k]) => awake(k)).map(([k, n, text]) => ({ k, i: index.get(n), text }));
 const SAY = { 0: "The taste of salt is getting stronger.", 1: "The taste of salt is fading.", 2: "The smell of food is getting stronger.", 3: "The smell of food is fading.", 5: "It smells repellent." };
@@ -172,7 +194,8 @@ function words(o) {
   const k = [0, 1, 2, 3, 5].filter(awake).reduce((a, b) => (felt[b] > felt[a] ? b : a));
   const gone = (k === 1 && !marks.some((m) => m.kind === 1)) || (k === 3 && !marks.some((m) => m.kind === 0));
   if (gone && felt[k] > 0.12) return `${doing} It notices the ${k === 1 ? "salt" : "food"} is gone.`;
-  return `${doing} ${felt[k] > 0.12 ? SAY[k] : `Nothing to ${awake(2) ? "smell or " : ""}taste here.`}`;
+  if (felt[k] > 0.12) return `${doing} ${SAY[k]}`;
+  return `${doing} ${around()[0] > 8 ? "The salt here isn't changing." : `Nothing to ${awake(2) ? "smell or " : ""}taste here.`}`;
 }
 
 // Run
@@ -194,6 +217,7 @@ function advance(steps) {
       told.would += new Float32Array(W.memory.buffer, W.stage_look(told.twin), 2)[1] * t;
       if (clock - told.at >= WATCH) { told.went /= WATCH; told.would /= WATCH; W.stage_free(told.twin); told.twin = 0; }
     }
+    meter.step(t, o, around());
     if (walked > 0.05) { walked = 0; dish.walked(o.body[50], o.body[51]); }
   }
 }
@@ -207,7 +231,8 @@ function frame(t) {
   was = t;
   if (!paused) { owed += dt * speed; const n = Math.floor(owed / DT); owed -= n * DT; advance(n); }
   const o = look();
-  dish.draw({ body: o.body, marks, dt, speed });
+  dish.draw({ body: o.body, marks: [...marks.filter((m) => m.kind === 0), ...soaked()], goal: marks.at(-1), dt, speed });
+  meter.draw(o); ruler();
   const tags = NOTICE.filter((n) => felt[n.k] > 0.15 && !dead.has(n.i)).sort((a, b) => felt[b.k] - felt[a.k]).slice(0, 3).map((n) => ({ i: n.i, html: `${twins(n.i).name} <b>${n.text}</b>` }));
   for (const i of new Set([hover, ...picked])) if (i >= 0) { const k = tags.findIndex((g) => g.i === i); if (k >= 0) tags.splice(k, 1); tags.unshift({ i, html: i === hover ? `${neurons[i].name} <b>${job(i)}</b>` : neurons[i].name }); }
   view.draw({ body: o.body, fire: o.fire, muscle: o.muscle, throat: o.organ[0], dead, picked, tags, dt, time: t / 1000 });

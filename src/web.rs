@@ -30,6 +30,7 @@ pub struct Stage {
     worm: Worm<1>,
     poke: [f32; 2],
     out: Vec<f32>,
+    around: Vec<f32>,
 }
 
 /// Layout of `out`, in order.
@@ -68,6 +69,7 @@ pub extern "C" fn stage_new(seed: u32) -> *mut Stage {
         worm,
         poke: [0.0; 2],
         out: vec![0.0; OUT],
+        around: vec![0.0; 4 + 8 * PATCHES],
     };
     Box::into_raw(Box::new(s))
 }
@@ -201,6 +203,21 @@ pub extern "C" fn stage_step(s: &mut Stage, n: u32) {
             }
         }
     }
+}
+
+/// Salt at the nose and the level it is used to in mM, repellent at the nose and tail, then x, y, peak and
+/// sigma of each salt drop and each repellent drop as they stand after soaking in.
+#[unsafe(no_mangle)]
+pub extern "C" fn stage_around(s: &mut Stage) -> *const f32 {
+    let (w, d) = (&s.worm, &s.dish);
+    let [x, y] = &w.body.head;
+    let [tx, ty] = w.body.tail();
+    let mut o = vec![d.salt_at(x, y)[0], w.used_to[0][0], d.repellent_at(x, y)[0], d.repellent_at(&tx, &ty)[0]];
+    for b in d.salt.iter().chain(&d.repellent) {
+        o.extend([b.x[0], b.y[0], b.peak[0], (0.5 / b.tight[0]).sqrt()]);
+    }
+    s.around.copy_from_slice(&o);
+    s.around.as_ptr()
 }
 
 /// time, speed, hunger, eaten; body points head to tail; curvature; neurons; muscles; senses;
