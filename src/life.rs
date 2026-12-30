@@ -243,7 +243,7 @@ const AFTER: usize = 3;
 /// Steps from a drop to the backing up it should cause.
 const DELAY: usize = 50;
 /// Steps of fading salt before a worm should back up.
-const FADING: usize = 400;
+const FADING: usize = 220;
 /// Getting this much farther from the salt in a window counts as leaving, mm. Crawling straight away is 0.8.
 const LEAVING: f32 = 0.3;
 
@@ -281,6 +281,10 @@ impl Setup {
         }
         if self.drop[l].1 == usize::MAX {
             return Some(Way::Back);
+        }
+        if self.task(l) == Task::Fade {
+            // Backing up and turning share one window, because real reversals mostly last a second or three.
+            return if (window - first) % self.every() == 0 { None } else { Some(Way::Ahead) };
         }
         match (window - first) % self.every() {
             w if w < self.lesson.backs() => Some(Way::Back),
@@ -323,7 +327,8 @@ impl Setup {
         out
     }
 
-    /// Background salt at a step. It fades for `FADING` before a worm should back up, then returns.
+    /// Background salt at a step. It fades for `FADING` until a worm should back up, then returns, as it
+    /// does for a worm that retraces its path.
     pub fn salt(&self, k: usize) -> Lanes {
         std::array::from_fn(|l| {
             let base = self.dish.salt_base[l];
@@ -332,7 +337,7 @@ impl Setup {
             }
             let since = (k + FADING).checked_sub(SETTLE_STEPS + self.drop[l].2 * WINDOW);
             let since = since.map_or(usize::MAX, |s| s % (self.every() * WINDOW));
-            let lost = if since < FADING + DELAY { since } else { (2 * (FADING + DELAY)).saturating_sub(since) };
+            let lost = if since < FADING { since } else { (2 * FADING).saturating_sub(since) };
             base * (-self.fade[l] * lost as f32 * DT).exp()
         })
     }
