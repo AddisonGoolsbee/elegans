@@ -165,25 +165,24 @@ pub struct Anatomy {
     pub scale: Vec<f32>,
 }
 
-#[derive(Clone, Copy, Debug)]
-pub struct Offsets {
-    pub synapse: usize,
-    pub gap: usize,
-    pub muscle: usize,
-    pub organ: usize,
-    pub organ_bias: usize,
-    pub bias: usize,
-    pub tau: usize,
-    pub hold: usize,
-    pub fatigue: usize,
-    pub rest: usize,
-    pub amine: usize,
-    pub peptide: usize,
-    pub sense: usize,
-    pub feel: usize,
-    pub adapt: usize,
-    pub len: usize,
+macro_rules! offsets {
+    ($($part:ident)*) => {
+        /// Where each part of the genome starts.
+        #[derive(Clone, Copy, Debug)]
+        pub struct Offsets {
+            $(pub $part: usize,)*
+            pub len: usize,
+        }
+
+        impl Offsets {
+            fn starts(&self) -> Vec<(&'static str, usize)> {
+                vec![$((stringify!($part), self.$part)),*]
+            }
+        }
+    };
 }
+
+offsets! { synapse gap muscle organ organ_bias bias tau hold fatigue rest amine peptide sense feel adapt }
 
 fn number<K: std::hash::Hash + Eq>(keys: impl Iterator<Item = K>) -> (Vec<usize>, usize) {
     let mut seen = HashMap::new();
@@ -276,13 +275,8 @@ impl Anatomy {
 
     /// Genome sections by name, so saved worms survive new parts being added.
     pub fn sections(&self) -> Vec<(&'static str, std::ops::Range<usize>)> {
-        let a = self.at;
-        let starts = [
-            ("synapse", a.synapse), ("gap", a.gap), ("muscle", a.muscle), ("organ", a.organ),
-            ("organ_bias", a.organ_bias), ("bias", a.bias), ("tau", a.tau), ("hold", a.hold), ("fatigue", a.fatigue), ("rest", a.rest), ("amine", a.amine),
-            ("peptide", a.peptide), ("sense", a.sense), ("feel", a.feel), ("adapt", a.adapt),
-        ];
-        let ends = starts.iter().skip(1).map(|s| s.1).chain([a.len]);
+        let starts = self.at.starts();
+        let ends = starts.iter().skip(1).map(|s| s.1).chain([self.at.len]);
         starts.iter().zip(ends).map(|(s, e)| (s.0, s.1..e)).collect()
     }
 
@@ -341,14 +335,34 @@ impl Anatomy {
             let c = self.class_id(c);
             self.start[self.at.bias + c] = v;
         }
-        self.start[self.at.adapt..self.at.adapt + 3].fill(0.0);
-        for (o, range, s) in [
-            (self.at.hold, self.classes.len(), 1.5),
-            (self.at.feel, FEEL.len(), 1.5),
-            (self.at.bias, self.classes.len(), 1.5),
-        ] {
-            self.scale[o..o + range].fill(s);
+        for (o, n) in [(self.at.hold, self.classes.len()), (self.at.feel, FEEL.len()), (self.at.bias, self.classes.len())] {
+            self.scale[o..o + n].fill(1.5);
         }
+    }
+
+    /// Neurons that feel the body bend: which line of `FEEL` they follow, first and last joint they
+    /// feel, and 1 for dorsal or -1 for ventral.
+    fn feelers(&self) -> Vec<(usize, usize, u32, u32, f32)> {
+        let mut out = vec![];
+        for (k, (dorsal, ventral, reach, _)) in FEEL.iter().enumerate() {
+            for (i, n) in self.neurons.iter().enumerate() {
+                let side = match &n.name {
+                    x if x.starts_with(dorsal) => 1.0,
+                    x if x.starts_with(ventral) => -1.0,
+                    _ => continue,
+                };
+                let Some(row) = n.row.map(|r| r - 1.0) else { continue };
+                let (lo, hi) = match reach {
+                    Reach::Ahead => (row - REACH, row - 1.0),
+                    Reach::Behind => (row + 1.0, row + REACH),
+                    Reach::Head => (0.0, 4.0),
+                };
+                let lo = lo.round().clamp(0.0, JOINTS as f32 - 1.0) as u32;
+                let hi = hi.round().clamp(lo as f32, JOINTS as f32 - 1.0) as u32;
+                out.push((k, i, lo, hi, side));
+            }
+        }
+        out
     }
 
     pub fn compile(&self, g: &[f32]) -> Brain {
@@ -423,23 +437,8 @@ impl Anatomy {
                 b.sense.push((s as u32, self.neuron(c) as u32, 4.0 * grow(g[at.sense + s as usize])));
             }
         }
-        for (k, (dorsal, ventral, reach, _)) in FEEL.iter().enumerate() {
-            for (i, n) in self.neurons.iter().enumerate() {
-                let side = match &n.name {
-                    x if x.starts_with(dorsal) => 1.0,
-                    x if x.starts_with(ventral) => -1.0,
-                    _ => continue,
-                };
-                let Some(row) = n.row.map(|r| r - 1.0) else { continue };
-                let (lo, hi) = match reach {
-                    Reach::Ahead => (row - REACH, row - 1.0),
-                    Reach::Behind => (row + 1.0, row + REACH),
-                    Reach::Head => (0.0, 4.0),
-                };
-                let lo = lo.round().clamp(0.0, JOINTS as f32 - 1.0) as u32;
-                let hi = hi.round().clamp(lo as f32, JOINTS as f32 - 1.0) as u32;
-                b.feel.push((i as u32, lo, hi, side * g[at.feel + k] / (8.0 * (hi - lo + 1) as f32)));
-            }
+        for (k, i, lo, hi, side) in self.feelers() {
+            b.feel.push((i as u32, lo, hi, side * g[at.feel + k] / (8.0 * (hi - lo + 1) as f32)));
         }
         for i in 0..3 {
             b.adapt[i] = DT / (2.0 * g[at.adapt + i].clamp(-2.0, 2.0).exp());

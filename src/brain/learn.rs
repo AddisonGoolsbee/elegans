@@ -329,20 +329,9 @@ impl Anatomy {
             let p = at.sense + x.0 as usize;
             add(p, x.2 * live(p), &s.sense[e]);
         }
-        let mut e = 0;
-        for (k, (dorsal, ventral, _, _)) in FEEL.iter().enumerate() {
-            for n in self.neurons.iter().filter(|n| n.row.is_some()) {
-                let side = match &n.name {
-                    x if x.starts_with(dorsal) => 1.0,
-                    x if x.starts_with(ventral) => -1.0,
-                    _ => continue,
-                };
-                let (_, lo, hi, _) = b.feel[e];
-                add(at.feel + k, side / (8.0 * (hi - lo + 1) as f32), &s.feel[e]);
-                e += 1;
-            }
+        for ((k, _, lo, hi, side), s) in self.feelers().into_iter().zip(&s.feel) {
+            add(at.feel + k, side / (8.0 * (hi - lo + 1) as f32), s);
         }
-        assert_eq!(e, b.feel.len());
         for i in 0..3 {
             let p = at.adapt + i;
             add(p, if (-2.0..2.0).contains(&g[p]) { -b.adapt[i] } else { 0.0 }, &s.adapt[i]);
