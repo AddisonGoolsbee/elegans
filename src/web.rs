@@ -168,7 +168,7 @@ pub extern "C" fn stage_look(s: &mut Stage) -> *const f32 {
     o.extend(w.mind.fire[..NEURONS].iter().map(|c| c[0]));
     o.extend(w.mind.muscle.iter().map(|c| c[0]));
     o.extend(w.senses.iter().map(|c| c[0]));
-    o.extend(w.mind.chemical.iter().map(|c| c[0]));
+    o.extend(w.mind.chemical[..POOLS].iter().map(|c| c[0]));
     o.extend(w.mind.organ.iter().map(|c| c[0]));
     s.out.copy_from_slice(&o);
     s.out.as_ptr()
