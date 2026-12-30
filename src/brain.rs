@@ -28,6 +28,7 @@ const MOOD_EVERY: u32 = 10;
 
 #[derive(Deserialize)]
 struct Data {
+    version: u32,
     neurons: Vec<Neuron>,
     muscles: Vec<String>,
     chemical: Vec<(usize, usize, f32, f32)>,
@@ -82,8 +83,15 @@ pub enum Sense {
 pub const SENSES: usize = 19;
 
 /// Senses switched on so far.
-pub const AWAKE: [Sense; 5] =
-    [Sense::SaltUp, Sense::SaltDown, Sense::Stretch, Sense::Repellent, Sense::TailRepellent];
+pub const AWAKE: [Sense; 7] = [
+    Sense::SaltUp,
+    Sense::SaltDown,
+    Sense::Stretch,
+    Sense::Repellent,
+    Sense::TailRepellent,
+    Sense::FrontTouch,
+    Sense::BackTouch,
+];
 
 const RECEPTORS: [(Sense, &[&str]); SENSES] = [
     (Sense::SaltUp, &["ASEL"]),
@@ -275,6 +283,11 @@ impl Anatomy {
         };
         a.set_start();
         a
+    }
+
+    /// Which wiring the genes belong to. The same number of genes can mean different things.
+    pub fn wiring(&self) -> u32 {
+        self.data.version
     }
 
     /// Genome sections by name, so saved worms survive new parts being added.
@@ -489,6 +502,12 @@ pub struct Brain {
 }
 
 impl Brain {
+    /// Neurons that feel touch.
+    pub fn touch_cells(&self) -> Vec<usize> {
+        let touch = [Sense::FrontTouch as u32, Sense::BackTouch as u32];
+        self.sense.iter().filter(|s| touch.contains(&s.0)).map(|s| s.1 as usize).collect()
+    }
+
     /// The same brain with some senses cut off.
     pub fn numb(&self, senses: &[Sense]) -> Self {
         let mut b = self.clone();

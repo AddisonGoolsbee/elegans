@@ -73,10 +73,8 @@ def sign(a, b):
     t, p = main_transmitter(a), predicted.get((a, b))
     if t == "GABA":
         return -1
-    if t == "ACh":
-        return -1 if p == "-" else 1
-    if t == "Glu" and p in ("+", "-"):
-        return 1 if p == "+" else -1
+    if t in ("ACh", "Glu"):
+        return {"+": 1, "-": -1}.get(p, 0)
     return 0
 
 
@@ -126,7 +124,11 @@ for a, b, t, rec in csv.reader(io.StringIO((raw / "peptides.csv").read_text())):
         peptides[t, rec][0].add(index[unpad(a)])
         peptides[t, rec][1].add(index[unpad(b)])
 
+# Raise when a sign or class changes what a gene means, so brains from before are refused.
+VERSION = 2
+
 out = {
+    "version": VERSION,
     "neurons": [
         {
             "name": n,

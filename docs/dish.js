@@ -1,9 +1,10 @@
-const LINKS = 25, FIELDS = [1.1, 1.6, 2.3, 3.3, 5, 8, 14], CUTS = 12, FINE = 8, PAST = 6, TRACK = 1500, MARKS = 18;
+const LINKS = 25, NEAR = 1.1, USUAL = 3.3, WHOLE = 54, CUTS = 12, FINE = 8, PAST = 6, TRACK = 6000, MARKS = 24;
 
 // Half width along the body of an adult, mm from the nose and mm across.
-const WIDTHS = [[0, 0], [0.004, 0.0065], [0.012, 0.0105], [0.03, 0.0145], [0.075, 0.021], [0.14, 0.0285], [0.22, 0.034], [0.35, 0.0385], [0.5, 0.04], [0.65, 0.0385], [0.76, 0.034], [0.84, 0.0265], [0.9, 0.0175], [0.94, 0.0095], [0.97, 0.0045], [1, 0.0008]];
+const WIDTHS = [[0, 0.0072], [0.012, 0.0112], [0.03, 0.0145], [0.075, 0.021], [0.14, 0.0285], [0.22, 0.034], [0.35, 0.0385], [0.5, 0.04], [0.65, 0.0385], [0.76, 0.034], [0.84, 0.0265], [0.9, 0.0175], [0.94, 0.0095], [0.97, 0.0045], [1, 0.0008]];
 function halfWidth(s) {
-  if (s <= 0 || s >= 1) return 0;
+  if (s <= 0) return WIDTHS[0][1];
+  if (s >= 1) return WIDTHS.at(-1)[1];
   const i = WIDTHS.findIndex((p) => p[0] > s) - 1, at = (k) => WIDTHS[Math.max(0, Math.min(WIDTHS.length - 1, k))];
   const [a, b] = [at(i), at(i + 1)], span = b[0] - a[0], t = (s - a[0]) / span;
   const lean = (k) => { const [p, q, r] = [at(k - 1), at(k), at(k + 1)], u = (q[1] - p[1]) / (q[0] - p[0] || 1), v = (r[1] - q[1]) / (r[0] - q[0] || 1); return u * v > 0 ? (2 * u * v) / (u + v) : k === 0 ? v : 0; };
@@ -22,24 +23,29 @@ const FULL = `${COMMON}
 uniform vec2 cam; uniform float field; out vec2 at, screen;
 void main() { screen = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 4.0 - 1.0; at = cam + screen * 0.5 * field; gl_Position = vec4(screen, 0, 1); }`;
 
-const GROUND = `${COMMON}
-uniform float field; uniform vec3 marks[${MARKS}]; uniform int count;
-in vec2 at, screen; out vec4 color;
-void main() {
-  float grain = noise(at * 55.0) * 0.5 + noise(at * 23.0) * 0.5 - 0.5, blotch = noise(at * 1.7) - 0.5;
-  vec3 c = vec3(0.735, 0.74, 0.70) * (1.0 + 0.022 * grain + 0.035 * blotch + 0.07 * dot(screen, LIGHT));
+// Light coming up through the plate. Drops are tinted by their real spread.
+const AGAR = `
+uniform vec4 marks[${MARKS}]; uniform float kinds[${MARKS}]; uniform int count;
+vec3 agar(vec2 at) {
+  vec3 c = vec3(0.755, 0.76, 0.725);
   for (int i = 0; i < count; i++) {
     vec2 d = at - marks[i].xy; float r = length(d);
-    if (marks[i].z == 0.0) {
+    if (kinds[i] == 0.0) {
       float wavy = r + 0.05 * (noise(at * 6.0) - 0.5), rim = exp(-pow((wavy - 1.17) / 0.035, 2.0));
-      float in_ = smoothstep(1.21, 1.17, wavy);
-      c = mix(c, c * vec3(0.90, 0.86, 0.70) * (1.0 + 0.10 * (noise(at * 38.0) - 0.5)), in_);
+      c = mix(c, c * vec3(0.90, 0.86, 0.70) * (1.0 + 0.10 * (noise(at * 38.0) - 0.5)), smoothstep(1.21, 1.17, wavy));
       c *= 1.0 + 0.28 * rim * dot(d / max(r, 1e-3), LIGHT);
-    } else if (marks[i].z == 1.0) c = mix(c, c * vec3(0.30, 0.60, 1.08), 0.8 * exp(-r * r / 8.0));
-    else c = mix(c, c * vec3(1.0, 0.33, 0.62), 0.9 * exp(-r * r / 0.98));
+    } else c = mix(c, c * (kinds[i] == 1.0 ? vec3(0.40, 0.66, 1.04) : vec3(1.0, 0.38, 0.64)), marks[i].w * exp(-0.5 * r * r / (marks[i].z * marks[i].z)));
   }
+  return c;
+}`;
+const GROUND = `${COMMON}${AGAR}
+in vec2 at, screen; out vec4 color;
+void main() {
+  float dot_ = fwidth(at.x), blotch = noise(at * 1.7) + noise(at.yx * 3.9 + 5.0) - 1.0;
+  float grain = (noise(at * 55.0) - 0.5) * smoothstep(0.012, 0.004, dot_) + (noise(at * 23.0) - 0.5) * smoothstep(0.030, 0.010, dot_);
+  vec3 c = agar(at) * (1.0 + 0.012 * grain + 0.018 * blotch * smoothstep(0.045, 0.015, dot_) + 0.05 * dot(screen, LIGHT));
   float edge = length(at) - 26.0;
-  color = vec4(c * mix(1.0, 0.25, smoothstep(0.0, 0.15, edge)), 1);
+  color = vec4(c * mix(1.0, 0.30, smoothstep(0.0, 0.2, edge)) * (1.0 - 0.95 * smoothstep(0.35, 0.45, edge)), 1);
 }`;
 
 const TRACK_VERTEX = `${COMMON}
@@ -51,21 +57,21 @@ const TRACK_PIXEL = `${COMMON}
 in vec3 v; out vec4 color;
 void main() {
   float x = v.x, dent = 2.0 * x * exp(-3.0 * x * x) - 1.1 * x * exp(-9.0 * pow(abs(x) - 0.72, 2.0));
-  float tone = v.z * (0.42 * dent * v.y - 0.035 * exp(-3.0 * x * x)) * smoothstep(1.0, 0.8, abs(x));
+  float tone = v.z * (0.30 * dent * v.y - 0.035 * exp(-3.0 * x * x)) * smoothstep(1.0, 0.8, abs(x));
   color = vec4(vec3(0.5 + 0.5 * tone), 1);
 }`;
 
 const WORM_VERTEX = `${COMMON}
 uniform vec2 cam; uniform float field;
 layout(location = 0) in vec2 place; layout(location = 1) in vec3 more; layout(location = 2) in vec2 ahead;
-out vec2 q, dir; out float r;
-void main() { q = more.xy; r = more.z; dir = ahead; gl_Position = vec4((place - cam) / (0.5 * field), 0, 1); }`;
+out vec2 q, dir, at; out float r;
+void main() { at = place; q = more.xy; r = more.z; dir = ahead; gl_Position = vec4((place - cam) / (0.5 * field), 0, 1); }`;
 // q.x runs from the nose to the tail and q.y from belly to back, both in mm. The worm lies on its side.
-const WORM_PIXEL = `${COMMON}
+const WORM_PIXEL = `${COMMON}${AGAR}
 uniform float throat, time;
-in vec2 q, dir; in float r; out vec4 color;
+in vec2 q, dir, at; in float r; out vec4 color;
 float bump(float x, float at, float wide) { float d = (x - at) / wide; return exp(-d * d); }
-float dome(float d) { return sqrt(max(0.0, 1.0 - d * d)); }
+float dome(float d) { float h = max(0.0, 1.0 - d * d); return h / sqrt(h + 0.06); }
 
 const vec2 EGGS[7] = vec2[](vec2(0.418, -0.30), vec2(0.449, 0.18), vec2(0.478, -0.34), vec2(0.522, -0.28), vec2(0.548, 0.22), vec2(0.580, -0.30), vec2(0.610, 0.12));
 const float TILT[7] = float[](0.2, -0.35, 0.1, -0.15, 0.4, -0.2, 0.3);
@@ -78,12 +84,12 @@ float throatWidth(float x) {
 // How much slower light gets through here, and what is in the way.
 Inside inside(vec2 p, float sharp) {
   Inside o;
-  float v = p.y / max(r, 1e-4), body = dome(v);
-  o.height = body * r * 0.55;
+  float v = (p.x < 0.0 ? length(p) : p.y) / max(r, 1e-4), body = dome(v);
+  o.height = body * r * 0.42;
 
   float w = throatWidth(p.x), t = w > 0.0 ? dome(p.y / w) : 0.0;
   o.gland = t;
-  o.height += t * w * 0.9 - 0.0022 * exp(-pow(p.y / 0.0013, 2.0)) * step(0.004, w);
+  o.height += t * w * 0.5 - 0.0022 * exp(-pow(p.y / 0.0013, 2.0)) * step(0.004, w);
   o.height += 0.004 * bump(length((p - vec2(0.134, 0.0)) * vec2(1.0, 1.25)), 0.0, 0.0042);
 
   o.egg = 0.0; o.rim = 0.0;
@@ -91,7 +97,7 @@ Inside inside(vec2 p, float sharp) {
     vec2 d = p - EGGS[i] * vec2(1.0, r); float c = cos(TILT[i]), s = sin(TILT[i]);
     float e = length(mat2(c, -s, s, c) * d / vec2(0.0235, 0.0142));
     o.egg = max(o.egg, smoothstep(1.03, 0.94, e)); o.rim = max(o.rim, bump(e, 0.98, 0.07));
-    o.height += 0.010 * dome(e) + 0.0045 * smoothstep(1.0, 0.8, e) * (noise(p * 330.0 + float(i) * 9.0) - 0.5) * sharp;
+    o.height += 0.010 * dome(e) + 0.0020 * smoothstep(1.0, 0.8, e) * (noise(p * 330.0 + float(i) * 9.0) - 0.5) * sharp;
   }
   // Ripening eggs in a row, each clear with a round nucleus.
   float arm = smoothstep(0.255, 0.275, p.x) * smoothstep(0.400, 0.388, p.x) + smoothstep(0.632, 0.644, p.x) * smoothstep(0.765, 0.745, p.x);
@@ -102,8 +108,8 @@ Inside inside(vec2 p, float sharp) {
   float around = p.y - r * (0.10 * sin(p.x * 31.0) + 0.20 * arm + 0.10 * smoothstep(0.40, 0.45, p.x) * smoothstep(0.64, 0.60, p.x));
   float wide = r * mix(0.74, 0.60, arm);
   o.gut = smoothstep(0.146, 0.160, p.x) * smoothstep(0.905, 0.885, p.x) * smoothstep(1.05, 0.82, abs(around) / max(wide, 1e-4)) * (1.0 - 0.85 * o.egg) * (1.0 - 0.8 * ripe);
-  float speck = noise(p * vec2(300.0, 340.0)) * 0.6 + noise(p * 620.0 + 7.0) * 0.4;
-  o.height += o.gut * sharp * 0.0085 * (smoothstep(0.38, 0.78, speck) - 0.4);
+  float speck = noise(p * vec2(380.0, 430.0)) * 0.55 + noise(p * 760.0 + 7.0) * 0.45;
+  o.height += o.gut * sharp * 0.0026 * speck;
   o.height -= o.gut * 0.003 * exp(-pow((around - 0.10 * r * sin(p.x * 74.0)) / (0.055 * r + 1e-4), 2.0));
   o.height += sharp * 0.0016 * (noise(p * vec2(240.0, 420.0) + 40.0) - 0.5) * body;
   o.height -= 0.010 * exp(-pow((p.x - 0.5) / 0.0035, 2.0)) * smoothstep(-0.55, -0.98, v);
@@ -111,7 +117,7 @@ Inside inside(vec2 p, float sharp) {
 }
 void main() {
   vec2 left = vec2(-dir.y, dir.x), toward = vec2(-dot(LIGHT, dir), dot(LIGHT, left));
-  float far = q.x < 0.0 ? length(q) : q.x > 1.0 ? length(q - vec2(1, 0)) : abs(q.y) - r;
+  float far = (q.x < 0.0 ? length(q) : q.x > 1.0 ? length(q - vec2(1, 0)) : abs(q.y)) - r;
   float dot_ = length(fwidth(q)) * 0.7, skin = smoothstep(0.6, -0.6, far / dot_);
 
   // Water climbs the body and bends light around it.
@@ -124,16 +130,16 @@ void main() {
   float sharp = smoothstep(0.0042, 0.0012, dot_), reach = max(0.0011, 0.6 * dot_);
   Inside o = inside(q, sharp);
   float slope = (inside(q - toward * reach, sharp).height - inside(q + toward * reach, sharp).height) / (2.0 * reach);
-  float v = clamp(abs(q.y) / max(r, 1e-4), 0.0, 1.0), thick = dome(v) * r / 0.04;
-  float speck = noise(q * vec2(300.0, 340.0)) * 0.6 + noise(q * 620.0 + 7.0) * 0.4;
-  float patchy = 0.75 + 0.5 * noise(q * vec2(34.0, 60.0));
+  float v = clamp((q.x < 0.0 ? length(q) : abs(q.y)) / max(r, 1e-4), 0.0, 1.0), thick = dome(v) * r / 0.04;
+  float speck = noise(q * vec2(380.0, 430.0)) * 0.55 + noise(q * 760.0 + 7.0) * 0.45;
+  float patchy = 0.62 + 0.76 * (0.6 * noise(q * vec2(38.0, 70.0)) + 0.4 * noise(q * vec2(110.0, 150.0)));
   vec3 dim = vec3(0.17, 0.17, 0.19) * thick;
-  dim += o.gut * thick * patchy * vec3(0.44, 0.56, 0.86) * mix(1.0, 0.55 + 0.9 * smoothstep(0.35, 0.75, speck), sharp);
+  dim += o.gut * thick * patchy * vec3(0.60, 0.68, 0.86) * mix(1.0, 0.55 + 0.9 * smoothstep(0.30, 0.75, speck), sharp);
   dim += o.egg * vec3(0.20, 0.23, 0.31) + o.rim * 0.26 * vec3(1.0, 1.0, 1.05) + o.gland * vec3(0.10, 0.11, 0.13);
   dim += 0.62 * smoothstep(0.80, 1.0, v) * smoothstep(0.0, 0.010, r);
   dim -= 0.16 * bump(v, 0.84, 0.05) * smoothstep(0.004, 0.012, r);
   float ring = sin(q.x * 6283.0 / 2.6) * smoothstep(0.0012, 0.0005, dot_) * smoothstep(0.55, 0.95, v) * 0.05;
-  vec3 c = vec3(0.755, 0.755, 0.705) * exp(-dim) * (1.0 + clamp(-0.62 * slope, -0.50, 0.62) + ring);
+  vec3 c = agar(at) * exp(-dim) * (1.0 + clamp(-0.55 * slope, -0.42, 0.42) + ring);
   color = mix(around, vec4(c, 1), skin);
 }`;
 
@@ -141,7 +147,7 @@ const OVER = `${COMMON}
 uniform float field, soft; uniform vec4 ring; uniform vec4 arrow; uniform vec2 cam;
 in vec2 at, screen; out vec4 color;
 void main() {
-  float r = length(screen), dark = 0.22 * smoothstep(0.62, 0.95, r) + 0.75 * smoothstep(0.93, 1.0, r);
+  float r = length(screen), dark = 0.20 * smoothstep(0.60, 0.96, r) + 0.78 * smoothstep(0.955, 1.0, r);
   color = vec4(0, 0, 0, dark);
   if (ring.w > 0.0) { float d = abs(length(at - ring.xy) - ring.z) / field; color = mix(color, vec4(0.08, 0.08, 0.07, 1), ring.w * smoothstep(2.4 * soft, 1.0 * soft, d)); }
   if (arrow.w >= 0.0) {
@@ -152,7 +158,7 @@ void main() {
   }
 }`;
 
-export function dishView(canvas, scale) {
+export function dishView(canvas) {
   const gl = canvas.getContext("webgl2", { antialias: true, alpha: false });
   if (!gl) throw new Error("the dish needs WebGL 2");
   function program(vertex, pixel) {
@@ -183,19 +189,14 @@ export function dishView(canvas, scale) {
   const flesh = mesh([2, 3, 2], ROWS * (CUTS + 1), new Uint16Array(order)), path = mesh([2, 3], 2 * TRACK), blank = gl.createVertexArray();
   const widths = Array.from({ length: ROWS }, (_, i) => halfWidth((i - PAST) / (LINKS * FINE)));
 
-  let w = 1, field = 3.3, want = 3, cam = null, trail = [], ring = null, time = 0;
-  const label = () => {
-    const mm = [2, 1, 0.5, 0.2, 0.1].find((v) => v / field < 0.36);
-    scale.style.width = `${(100 * mm) / field}%`; scale.textContent = `${mm} mm`;
-  };
+  let w = 1, field = USUAL, want = USUAL, cam = null, trail = [], ring = null, time = 0;
   new ResizeObserver(() => { w = canvas.clientWidth; canvas.width = canvas.height = Math.round(w * Math.min(devicePixelRatio || 1, 2)); }).observe(canvas);
-  const zoom = (by) => (want = Math.max(0, Math.min(FIELDS.length - 1, want + by)));
-  canvas.addEventListener("wheel", (e) => { e.preventDefault(); zoom(e.deltaY * (e.ctrlKey ? 0.02 : 0.004)); }, { passive: false });
 
   // A smooth line through the middle of the links, carried on a little past both ends.
   function bend(body) {
     const P = (i, k) => (i < 0 ? 2 * body[k] - body[2 + k] : i > LINKS ? 2 * body[2 * LINKS + k] - body[2 * LINKS - 2 + k] : body[2 * i + k]);
-    const d = flesh.data, last = LINKS * FINE;
+    // Far out the worm would be thinner than a pixel.
+    const d = flesh.data, last = LINKS * FINE, plump = Math.max(1, (1.5 * field) / w / 0.04);
     let o = 0;
     for (let row = 0; row < ROWS; row++) {
       const n = row - PAST, on = Math.max(0, Math.min(last, n)), i = Math.min(LINKS - 1, Math.floor(on / FINE)), t = on / FINE - i, past = (n - on) / last;
@@ -208,59 +209,72 @@ export function dishView(canvas, scale) {
       const long = Math.hypot(...g), hx = -g[0] / long, hy = -g[1] / long, r = widths[row], reach = r + 0.034;
       for (let j = 0; j <= CUTS; j++) {
         const y = reach * ((2 * j) / CUTS - 1);
-        d[o++] = x[0] - past * hx - y * hy; d[o++] = x[1] - past * hy + y * hx;
+        d[o++] = x[0] - past * hx - plump * y * hy; d[o++] = x[1] - past * hy + plump * y * hx;
         d[o++] = on / last + past; d[o++] = y; d[o++] = r; d[o++] = hx; d[o++] = hy;
       }
     }
     flesh.send(ROWS * (CUTS + 1));
   }
   function groove() {
-    const n = trail.length, d = path.data;
+    const n = trail.length, d = path.data, wide = Math.max(0.045, (2.2 * field) / w);
     let o = 0;
+    // Where the tail doubles back the groove would fold over itself, so it fades out there.
+    const straight = trail.map((p, i) => {
+      const a = trail[Math.max(0, i - 3)], b = trail[Math.min(n - 1, i + 3)], u = [p[0] - a[0], p[1] - a[1]], v = [b[0] - p[0], b[1] - p[1]];
+      return i < 3 || i > n - 4 ? 1 : Math.max(0, Math.min(1, ((u[0] * v[0] + u[1] * v[1]) / (Math.hypot(...u) * Math.hypot(...v) || 1) - 0.55) * 4));
+    });
     trail.forEach((p, i) => {
       const a = trail[Math.max(0, i - 2)], b = trail[Math.min(n - 1, i + 2)], x = b[0] - a[0], y = b[1] - a[1], long = Math.hypot(x, y) || 1, lx = -y / long, ly = x / long;
-      const lit = -0.6 * lx + 0.8 * ly, strong = Math.min(1, i / 300, (n - i) / 12);
-      for (const v of [-1, 1]) { d[o++] = p[0] + 0.05 * v * lx; d[o++] = p[1] + 0.05 * v * ly; d[o++] = v; d[o++] = lit; d[o++] = strong; }
+      const lit = -0.6 * lx + 0.8 * ly, strong = Math.min(1, i / 300, ((n - i) / 22) ** 2) * Math.min(...straight.slice(Math.max(0, i - 4), i + 5));
+      for (const v of [-1, 1]) { d[o++] = p[0] + wide * v * lx; d[o++] = p[1] + wide * v * ly; d[o++] = v; d[o++] = lit; d[o++] = strong; }
     });
     path.send(2 * n);
     return 2 * n;
   }
   function use({ p, at }) { gl.useProgram(p); if (at.cam) gl.uniform2f(at.cam, ...cam); if (at.field) gl.uniform1f(at.field, field); return at; }
 
+  const spots = new Float32Array(MARKS * 4), kinds = new Float32Array(MARKS);
+  function light(at, marks) {
+    marks.forEach((m, i) => { spots.set([m.x, m.y, m.sigma ?? 0, m.kind ? 0.62 * Math.min(1, m.peak / m.full) : 0], 4 * i); kinds[i] = m.kind; });
+    gl.uniform4fv(at.marks, spots); gl.uniform1fv(at.kinds, kinds); gl.uniform1i(at.count, marks.length);
+  }
+
   return {
-    zoom,
-    walked: (x, y) => { trail.push([x, y]); if (trail.length > TRACK) trail.shift(); },
+    zoomed: (by) => (want = Math.min(WHOLE, Math.max(NEAR, by ? want * by : USUAL))),
+    field: () => field,
+    walked: (x, y) => { const p = trail.at(-1); if (p && Math.hypot(x - p[0], y - p[1]) < 0.008) return; trail.push([x, y]); if (trail.length > TRACK) trail.shift(); },
     where: (e) => { const r = canvas.getBoundingClientRect(), z = field / w; return [(e.clientX - r.left - w / 2) * z + cam[0], (w / 2 - e.clientY + r.top) * z + cam[1]]; },
     touched: (x, y) => (ring = { x, y, t: 0 }),
-    draw({ body, marks, dt, speed, throat }) {
+    draw({ body, marks, goal, dt, speed, throat }) {
       time += dt;
       const mid = [body[24], body[25]];
       if (!cam) cam = [...mid];
-      const i = Math.min(FIELDS.length - 2, Math.floor(want)), goal = FIELDS[i] * (FIELDS[i + 1] / FIELDS[i]) ** (want - i);
-      field *= (goal / field) ** Math.min(1, dt * 9); label();
+      field *= (want / field) ** Math.min(1, dt * 10);
       const off = [mid[0] - cam[0], mid[1] - cam[1]], far = Math.hypot(...off), slack = Math.max(0, field - 0.9) * 0.17;
       if (far > slack) for (const k of [0, 1]) cam[k] += off[k] * (1 - slack / far) * Math.min(1, dt * 3 * Math.sqrt(speed));
+      // Zoomed out, the plate stays in the middle instead of the worm.
+      const out = Math.hypot(...cam), room = Math.max(0, WHOLE / 2 - field / 2);
+      if (out > room) for (const k of [0, 1]) cam[k] *= room / out;
 
       gl.viewport(0, 0, canvas.width, canvas.height);
       gl.disable(gl.BLEND);
       let at = use(ground);
-      gl.uniform3fv(at.marks, new Float32Array(MARKS * 3).map((_, i) => { const m = marks[Math.floor(i / 3)]; return m ? [m.x, m.y, m.kind][i % 3] : 0; }));
-      gl.uniform1i(at.count, marks.length);
+      light(at, marks);
       gl.bindVertexArray(blank); gl.drawArrays(gl.TRIANGLES, 0, 3);
 
       gl.enable(gl.BLEND);
       if (trail.length > 2) { gl.blendFunc(gl.DST_COLOR, gl.SRC_COLOR); use(track); gl.drawArrays(gl.TRIANGLE_STRIP, 0, groove()); }
 
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-      at = use(skin); gl.uniform1f(at.throat, throat); gl.uniform1f(at.time, time);
+      at = use(skin); light(at, marks); gl.uniform1f(at.throat, throat); gl.uniform1f(at.time, time);
       bend(body); gl.drawElements(gl.TRIANGLES, order.length, gl.UNSIGNED_SHORT, 0);
 
       if (ring && (ring.t += dt) > 0.7) ring = null;
-      const m = marks.at(-1), dx = m ? m.x - cam[0] : 0, dy = m ? m.y - cam[1] : 0, away = Math.hypot(dx, dy);
+      const dx = goal ? goal.x - cam[0] : 0, dy = goal ? goal.y - cam[1] : 0, away = Math.hypot(dx, dy);
       at = use(over);
       gl.uniform1f(at.soft, 1 / canvas.width);
       gl.uniform4f(at.ring, ring?.x ?? 0, ring?.y ?? 0, ((6 + 40 * (ring?.t ?? 0)) * field) / w, ring ? 1 - ring.t / 0.7 : 0);
-      gl.uniform4f(at.arrow, dx / (away || 1), dy / (away || 1), 0, away > field / 2 + (m?.kind === 0 ? 1 : 0) ? m.kind : -1);
+      gl.uniform4f(at.arrow, dx / (away || 1), dy / (away || 1), 0, away > field / 2 + (goal?.kind === 0 ? 1 : 0) ? goal.kind : -1);
       gl.bindVertexArray(blank); gl.drawArrays(gl.TRIANGLES, 0, 3);
       gl.bindVertexArray(null);
     },
