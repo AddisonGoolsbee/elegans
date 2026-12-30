@@ -37,7 +37,6 @@ fn drive(a: &Anatomy, g: &[f32], seed: u32) -> Drive {
     let mut sum2 = [[0.0f32; LANES]; JOINTS];
     let mut turned = [0.0f32; LANES];
     let mut last = [f32::NAN; LANES];
-    let stiff = joint_stiffness();
     for k in 0..to {
         let before = w.body.curvature;
         w.step(&b, &agar);
@@ -45,7 +44,7 @@ fn drive(a: &Anatomy, g: &[f32], seed: u32) -> Drive {
             continue;
         }
         wave.watch(&before, &w.body.curvature, 1.0);
-        let pull = w.mind.pull();
+        out.work += w.work.iter().sum::<f32>() / (n * LANES as f32);
         for l in 0..LANES {
             let way = l / HALF;
             out.speed[way] += w.body.speed[l] * if way == 0 { 1.0 } else { -1.0 } / (n * HALF as f32);
@@ -68,7 +67,6 @@ fn drive(a: &Anatomy, g: &[f32], seed: u32) -> Drive {
                 let c = w.body.curvature[j][l];
                 sum[j][l] += c / n;
                 sum2[j][l] += c * c / n;
-                out.work += (stiff[j] * LINK * LINK * MAX_CURVATURE * pull[j][l] * (c - before[j][l])).max(0.0) / (n * DT * LANES as f32);
             }
         }
     }

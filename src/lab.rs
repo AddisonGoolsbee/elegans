@@ -1,6 +1,7 @@
 //! Experiments on a finished worm, set up like the published ones.
 use crate::body::{JOINTS, Wave};
 use crate::brain::{Anatomy, Brain, DT, Sense};
+use crate::lanes::F;
 use crate::life::{LANES, Score, live, plate_of, setup};
 use crate::dish::Dish;
 use crate::worm::Worm;
@@ -21,14 +22,53 @@ pub struct Gait {
     pub reverse_bout: f32,
     /// Root mean square curvature, per mm.
     pub bend: f32,
+    /// How far muscle runs ahead of the bend it causes, in degrees of a stride.
+    pub lead: f32,
     /// Average speed whichever way, mm/s.
     pub pace: f32,
 }
 
 const MOVING: f32 = 0.05;
+/// Body region compared, away from the freely swinging head and tail.
+const TRUNK: std::ops::Range<usize> = 6..18;
+
+/// Running sums for the phase between muscle and bend.
+#[derive(Default)]
+struct Phase {
+    n: f64,
+    /// Per joint and lane: muscle, bend, bend^2, rate^2, muscle * bend, muscle * rate.
+    sums: Vec<[f64; 6]>,
+}
+
+impl Phase {
+    fn watch(&mut self, pull: &[F<LANES>; JOINTS], before: &[F<LANES>; JOINTS], now: &[F<LANES>; JOINTS]) {
+        self.sums.resize(TRUNK.len() * LANES, [0.0; 6]);
+        self.n += 1.0;
+        for (a, j) in TRUNK.enumerate() {
+            for l in 0..LANES {
+                let (m, c, r) = (pull[j][l] as f64, now[j][l] as f64, ((now[j][l] - before[j][l]) / DT) as f64);
+                let s = &mut self.sums[a * LANES + l];
+                for (k, v) in [m, c, c * c, r * r, m * c, m * r].into_iter().enumerate() {
+                    s[k] += v;
+                }
+            }
+        }
+    }
+
+    fn lead(&self) -> f32 {
+        let (mut x, mut y) = (0.0, 0.0);
+        for s in &self.sums {
+            let [m, c, cc, rr, mc, mr] = s.map(|v| v / self.n);
+            let pace = (rr / (cc - c * c).max(1e-9)).sqrt().max(1e-6);
+            x += mc - m * c;
+            y += mr / pace;
+        }
+        y.atan2(x).to_degrees() as f32
+    }
+}
 
 pub fn gait(b: &Brain, dish: &Dish<LANES, 1>, dead: &[usize], hunger: f32, seconds: f32, batches: u32) -> Gait {
-    let runs: Vec<[f32; 11]> = (0..batches)
+    let runs: Vec<([f32; 11], f32)> = (0..batches)
         .into_par_iter()
         .map(|s| {
             let mut w = Worm::new([0.0; LANES], [0.0; LANES], [0.0; LANES], dish, 9_000 + s);
@@ -41,11 +81,15 @@ pub fn gait(b: &Brain, dish: &Dish<LANES, 1>, dead: &[usize], hunger: f32, secon
             let mut state = [0i32; LANES];
             // forward sum, count, bouts; reverse sum, count, bouts; strides; bend; pace; steps
             let mut t = [0.0f32; 11];
+            let mut phase = Phase::default();
             for k in 0..(seconds / DT) as usize {
                 w.hunger = [hunger; LANES];
                 let before = w.body.curvature;
                 w.step(b, dish);
                 recent.watch(&before, &w.body.curvature, 1.0 - DT / 1.0);
+                if k >= 1000 {
+                    phase.watch(&w.mind.pull().0, &before, &w.body.curvature);
+                }
                 for l in 0..LANES {
                     slow[l] += DT / 0.5 * (w.body.speed[l] - slow[l]);
                     drift[l] += DT / 1.5 * (w.body.speed[l] - drift[l]);
@@ -82,11 +126,11 @@ pub fn gait(b: &Brain, dish: &Dish<LANES, 1>, dead: &[usize], hunger: f32, secon
                     t[9] += 1.0;
                 }
             }
-            t
+            (t, phase.lead())
         })
         .collect();
     let mut t = [0.0f32; 11];
-    runs.iter().for_each(|r| (0..11).for_each(|i| t[i] += r[i]));
+    runs.iter().for_each(|r| (0..11).for_each(|i| t[i] += r.0[i]));
     let per = |a: f32, b: f32| if b > 0.0 { a / b } else { 0.0 };
     Gait {
         forward: per(t[0], t[1]),
@@ -97,6 +141,7 @@ pub fn gait(b: &Brain, dish: &Dish<LANES, 1>, dead: &[usize], hunger: f32, secon
         forward_bout: per(t[1] * DT, t[2]),
         reverse_bout: per(t[4] * DT, t[5]),
         bend: per(t[7], t[9]).sqrt(),
+        lead: runs.iter().map(|r| r.1).sum::<f32>() / runs.len() as f32,
         pace: per(t[8], t[9]),
     }
 }
@@ -214,6 +259,7 @@ impl Report {
         println!("{:22} 0.31 Hz  fwd 0.191  rev 0.270 mm/s  time fwd 76% rev 16%  bouts 5.3s / 1.9s", "real (Roberts 2016)");
         show("in water (never seen)", &self.water);
         println!("{:22} about 2 Hz (Boyle 2012)", "real");
+        println!("muscle ahead of the bend by {:.0} degrees, real about 45 (Butler 2015)", self.normal.lead);
         println!("\nKilling neurons: change from normal, simulated / real");
         for x in &self.ablations {
             let p = |i: usize| format!("{:+4.0}% / {:+4.0}%", 100.0 * x.simulated[i], 100.0 * x.real[i]);

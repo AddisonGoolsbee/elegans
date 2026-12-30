@@ -1,5 +1,5 @@
 //! One minute in 16 dishes: what a genome is scored on.
-use crate::body::{AGAR, JOINTS, LINK, LINKS, MAX_CURVATURE, PARTS, WATER, Wave, joint_stiffness};
+use crate::body::{AGAR, JOINTS, LINKS, PARTS, WATER, Wave};
 use crate::brain::{Brain, DT};
 use crate::dish::{Blob, Dish, PLATE};
 use crate::lanes::{F, map};
@@ -125,6 +125,10 @@ pub fn setup(seed: u32) -> Setup {
         b.tight[l] = 1.0 / (2.0 * sigma * sigma);
     };
     for l in 0..LANES {
+        // Plates differ: wetter or drier, softer or firmer.
+        let grip = u(-0.5, 0.5).exp();
+        dish.drag[0][l] *= grip;
+        dish.drag[1][l] *= grip * u(0.75, 1.25);
         heading[l] = u(0.0, TAU);
         let away = u(0.0, TAU);
         match TASKS[l] {
@@ -191,7 +195,6 @@ pub fn live(b: &Brain, set: &Setup, seconds: f32) -> Score {
     let mut facing = [f32::NAN; LANES];
     let mut kink = [[0.0f32; LANES]; JOINTS];
     let mut work = 0.0;
-    let stiff = joint_stiffness();
     let mut strides = [0.0f32; LANES];
     let mut bent = [false; LANES];
     let mut lean = [0.0f32; LANES];
@@ -205,13 +208,7 @@ pub fn live(b: &Brain, set: &Setup, seconds: f32) -> Score {
         }
         let before = w.body.curvature;
         w.step(b, d);
-        let pull = w.mind.pull();
-        for j in 0..JOINTS {
-            let k = stiff[j] * LINK * LINK * MAX_CURVATURE;
-            for l in 0..LANES {
-                work += (k * pull[j][l] * (w.body.curvature[j][l] - before[j][l])).max(0.0);
-            }
-        }
+        work += w.work.iter().sum::<f32>() * DT;
         for l in 0..LANES {
             slow[l] += DT / 0.5 * (w.body.speed[l] - slow[l]);
             drift[l] += DT / 1.5 * (w.body.speed[l] - drift[l]);

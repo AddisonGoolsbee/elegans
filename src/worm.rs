@@ -1,5 +1,5 @@
 //! Body, brain and dish in one loop.
-use crate::body::{Body, LINKS};
+use crate::body::{Body, JOINTS, LINK, LINKS, MAX_CURVATURE, joint_stiffness};
 use crate::brain::{Brain, DT, Mind, SENSES, Sense};
 use crate::dish::Dish;
 use crate::lanes::{F, Noise, map};
@@ -12,6 +12,8 @@ const GUT_PERIOD: f32 = 45.0;
 const STARVE: f32 = 1800.0;
 /// Seconds of steady eating to get full again.
 const REFILL: f32 = 600.0;
+/// Muscle work, nJ/s, that doubles how fast hunger grows. A guess: crawling takes about 3.
+const TIRING: f32 = 10.0;
 
 pub struct Worm<const L: usize> {
     pub body: Body<L>,
@@ -24,6 +26,9 @@ pub struct Worm<const L: usize> {
     pub poke: [F<L>; 2],
     pub food: F<L>,
     pub eaten: F<L>,
+    /// Mechanical work the muscles are doing, nJ/s.
+    pub work: F<L>,
+    stiffness: [f32; JOINTS],
     /// 0 full, 1 starved.
     pub hunger: F<L>,
     pub time: f32,
@@ -43,6 +48,8 @@ impl<const L: usize> Worm<L> {
             poke: [[0.0; L]; 2],
             food: [0.0; L],
             eaten: [0.0; L],
+            work: [0.0; L],
+            stiffness: joint_stiffness(),
             hunger: [0.0; L],
             time: 0.0,
             noise: Noise::new(seed),
@@ -115,11 +122,20 @@ impl<const L: usize> Worm<L> {
     pub fn step<const P: usize>(&mut self, b: &Brain, dish: &Dish<L, P>) {
         self.sense(b, dish);
         self.mind.step(b, &self.senses, &self.body.curvature, &mut self.noise);
-        self.body.step(&self.mind.pull(), &dish.drag, dish.wall, DT);
+        let before = self.body.curvature;
+        let (pull, tension) = self.mind.pull();
+        self.body.step(&pull, &tension, &dish.drag, dish.wall, DT);
+        self.work = [0.0; L];
+        for j in 0..JOINTS {
+            let k = self.stiffness[j] * LINK * LINK * MAX_CURVATURE / DT;
+            for l in 0..L {
+                self.work[l] += (k * pull[j][l] * (self.body.curvature[j][l] - before[j][l])).max(0.0);
+            }
+        }
         for l in 0..L {
             let bite = self.food[l] * self.mind.organ[0][l];
             self.eaten[l] += DT * 5.0 * bite;
-            self.hunger[l] = (self.hunger[l] + DT * ((1.0 - bite) / STARVE - bite / REFILL)).clamp(0.0, 1.0);
+            self.hunger[l] = (self.hunger[l] + DT * ((1.0 - bite) * (1.0 + self.work[l] / TIRING) / STARVE - bite / REFILL)).clamp(0.0, 1.0);
         }
         self.time += DT;
     }

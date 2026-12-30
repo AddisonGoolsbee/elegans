@@ -10,7 +10,7 @@ Work in progress. It crawls at the real speed and stride rate. It can't back up 
 
 - Real: which neurons connect, how many synapses, which muscles each one drives, most excitatory/inhibitory signs, published estimates of agar drag.
 - Set by evolution: connection strengths, neuron time constants, and the sign of about a third of the chemical connections.
-- Guessed: how strongly each sense responds, how head neurons feel the body bend, the price of muscle work.
+- Guessed: how strongly each sense responds, how head neurons feel the body bend, how much force muscle loses when it shortens fast, how hungry work makes the worm, how far food smell carries.
 - Missing: light, humidity, pheromones, most neuropeptides, the third dimension. Throat, egg laying and gut are one number each.
 
 ### Run it
@@ -42,5 +42,7 @@ target/release/elegans v1 train  # evolve a new one, about a minute
 - Amine receptors: Bentley et al. 2016, through ConnectomeToolbox
 - Neuropeptides: [ConnectomeToolbox's neuropeptide edge list](https://github.com/openworm/ConnectomeToolbox), 15 peptides
 - Slowing on food: [Sawin et al. 2000](https://doi.org/10.1016/S0896-6273(00)81199-X)
+- Muscle timing: [Butler et al. 2015](https://doi.org/10.1098/rsif.2014.0963), used only as a test
+- Backward crawling from motor neurons that keep their own rhythm: [Gao et al. 2018](https://doi.org/10.7554/eLife.29915)
 - Drag: [Boyle, Berri and Cohen 2012](https://doi.org/10.3389/fncom.2012.00010)
 - Speeds and stride rate: [Roberts et al. 2016](https://doi.org/10.7554/eLife.12572). Its neuron ablation results are kept out of training and used as the test.

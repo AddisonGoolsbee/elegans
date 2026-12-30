@@ -628,14 +628,14 @@ impl<const L: usize> Mind<L> {
         }
     }
 
-    /// Dorsal minus ventral pull at each joint.
-    pub fn pull(&self) -> [F<L>; JOINTS] {
+    /// Dorsal minus ventral pull at each joint, and the mean of the two.
+    pub fn pull(&self) -> ([F<L>; JOINTS], [F<L>; JOINTS]) {
         let m = &self.muscle;
-        std::array::from_fn(|i| {
-            map(|l| {
-                let ventral = if i < 23 { 0.5 * (m[48 + i][l] + m[71 + i][l]) } else { m[71 + i][l] };
-                0.5 * (m[i][l] + m[24 + i][l]) - ventral
-            })
-        })
+        let dorsal = |i: usize, l: usize| 0.5 * (m[i][l] + m[24 + i][l]);
+        let ventral = |i: usize, l: usize| if i < 23 { 0.5 * (m[48 + i][l] + m[71 + i][l]) } else { m[71 + i][l] };
+        (
+            std::array::from_fn(|i| map(|l| dorsal(i, l) - ventral(i, l))),
+            std::array::from_fn(|i| map(|l| 0.5 * (dorsal(i, l) + ventral(i, l)))),
+        )
     }
 }
