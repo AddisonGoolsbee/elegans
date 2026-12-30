@@ -113,13 +113,11 @@ for (a, b), w in other.items():
         if re.fullmatch(pat, b):
             organ[a, k] += w
 
-amines = collections.defaultdict(set)
-for a, b, t, rec in csv.reader(io.StringIO((raw / "amines.csv").read_text())):
-    if unpad(b) in index:
-        amines[t, rec].add(index[unpad(b)])
-sources = collections.defaultdict(set)
+amines, sources = collections.defaultdict(set), collections.defaultdict(set)
 for a, b, t, rec in csv.reader(io.StringIO((raw / "amines.csv").read_text())):
     sources[t].add(index[unpad(a)])
+    if unpad(b) in index:
+        amines[t, rec].add(index[unpad(b)])
 
 peptides = collections.defaultdict(lambda: (set(), set()))
 for a, b, t, rec in csv.reader(io.StringIO((raw / "peptides.csv").read_text())):
