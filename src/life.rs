@@ -170,6 +170,8 @@ pub struct Setup {
     pub lesson: Lesson,
     /// How strong each drop of repellent is, how many steps it stays, and which window the first is in.
     drop: [(f32, usize, usize); LANES],
+    /// Steps the nose repellent takes to reach full strength.
+    rise: Lanes,
     /// How strong repellent is on the tail, and how many windows after the nose it gets there.
     tail: [(f32, usize); LANES],
     /// Share of the background salt lost each second while it fades.
@@ -190,6 +192,7 @@ pub fn lesson(seed: u32, lesson: Lesson) -> Setup {
     let mut drop = [(0.0, 0, 0); LANES];
     let mut tail = [(0.0, 0); LANES];
     let mut fade = [0.0; LANES];
+    let mut rise = [0.0; LANES];
     for l in 0..PAIR {
         // Plates differ: wetter or drier, softer or firmer.
         let grip = u(-1.0, 1.0).exp();
@@ -203,10 +206,13 @@ pub fn lesson(seed: u32, lesson: Lesson) -> Setup {
         let held = u(0.0, 1.0) < 0.5;
         let rate = u(0.05, 0.2);
         let touch = u(20.0, 80.0) as usize;
+        let (slow, climb, press) = (u(0.0, 1.0) < 0.5, u(50.0, 300.0), u(50.0, WINDOW as f32) as usize);
+        let strong = drops.0;
+        let weak = u(0.03f32.ln(), 0.0).exp();
         let drops = match lesson {
             Lesson::Gaits => (drops.0, usize::MAX, 0),
             Lesson::Switch | Lesson::Hold => (drops.0, DELAY + lesson.backs() * WINDOW, drops.2),
-            Lesson::All => drops,
+            Lesson::All => (weak, drops.1, drops.2),
         };
         let task = lesson.tasks(seed)[l];
         for (l, side) in [(l, side), (l + PAIR, -side)] {
@@ -214,11 +220,17 @@ pub fn lesson(seed: u32, lesson: Lesson) -> Setup {
             dish.drag[1][l] *= slip;
             heading[l] = ahead;
             match task {
-                Task::Drop if held => drop[l] = (drops.0, usize::MAX, drops.2),
-                Task::Drop | Task::Both => drop[l] = drops,
+                Task::Drop | Task::Both => {
+                    drop[l] = if task == Task::Drop && held { (drops.0, usize::MAX, drops.2) } else { drops };
+                    // Like crawling into a patch.
+                    if slow && drops.0 > 0.15 && lesson == Lesson::All {
+                        rise[l] = climb;
+                        drop[l].1 = drop[l].1.saturating_add(climb as usize);
+                    }
+                }
                 Task::Front => drop[l] = (drops.0, touch, drops.2),
-                // Outlasts the touch, so stopping early can't pass for noticing it.
-                Task::Rear => drop[l] = (drops.0, DELAY + 2 * WINDOW, drops.2),
+                // Lasts as long as the touch, so stopping early can't pass for noticing it.
+                Task::Rear => drop[l] = (strong, WINDOW + press, drops.2),
                 Task::Fade => {
                     drop[l] = (0.0, 0, drops.2);
                     fade[l] = rate;
@@ -238,7 +250,7 @@ pub fn lesson(seed: u32, lesson: Lesson) -> Setup {
             }
         }
     }
-    Setup { dish, heading, start, lesson, drop, tail, fade, seed }
+    Setup { dish, heading, start, lesson, drop, rise, tail, fade, seed }
 }
 
 /// Windows of crawling on after a drop, the first of them to change over.
@@ -275,9 +287,16 @@ impl Setup {
         matches!(self.task(l), Task::Fade | Task::Front)
     }
 
-    /// Radians it should turn after backing up.
-    fn omega(&self, l: usize) -> f32 {
-        if self.darts(l) { OMEGA_SHORT } else { OMEGA }
+    /// How far the turn after backing up is from the one wanted, as a share of a sharp turn, and the slope of
+    /// its square. After a gentle touch real worms mostly go on the way they were heading.
+    fn off_turn(&self, l: usize, turned: f32) -> (f32, f32) {
+        let (want, size) = match self.task(l) {
+            Task::Front => (0.0, OMEGA),
+            Task::Fade => (OMEGA_SHORT, OMEGA_SHORT),
+            _ => (OMEGA, OMEGA),
+        };
+        let off = (turned - want) / size;
+        (off, 2.0 * off / size)
     }
 
     fn cue(&self, l: usize, window: usize) -> Option<Way> {
@@ -315,7 +334,8 @@ impl Setup {
             let since = (k + DELAY).checked_sub(SETTLE_STEPS + first * WINDOW);
             let lasts = long == usize::MAX;
             if self.task(l) != Task::Front && (lasts && first == 0 || since.is_some_and(|s| lasts || s % (self.every() * WINDOW) < long)) {
-                out[0][l] = strong;
+                let since = since.map_or(usize::MAX, |s| if lasts { s } else { s % (self.every() * WINDOW) });
+                out[0][l] = strong * (since as f32 / self.rise[l].max(1.0)).min(1.0);
             }
             let (strong, late) = self.tail[l];
             if since.is_some_and(|s| s >= late * WINDOW) {
@@ -380,7 +400,7 @@ impl Asks {
         let cue: [_; LANES] = std::array::from_fn(|l| set.cue(l, i));
         self.sharp.push(std::array::from_fn(|l| cue[l].is_none() && !matches!(set.task(l), Task::Tail | Task::Rear)));
         self.heed.push(std::array::from_fn(|l| {
-            set.task(l) == Task::Rear && i.checked_sub(set.drop[l].2).is_some_and(|w| w % set.every() == set.lesson.backs())
+            set.task(l) == Task::Rear && i.checked_sub(set.drop[l].2).is_some_and(|w| [set.lesson.backs(), 3].contains(&(w % set.every())))
         }));
         let way = std::array::from_fn(|l| if cue[l] == Some(Way::Ahead) && free(l) { None } else { cue[l] });
         self.way.push(way);
@@ -635,7 +655,7 @@ pub fn live(b: &Brain, set: &Setup, seconds: f32) -> Score {
                 }
                 let turned: Lanes = std::array::from_fn(|l| facing(&w.body.angle, l) - plan[l].1);
                 for l in (0..LANES).filter(|&l| asks.sharp[i][l]) {
-                    out.turn -= (turned[l] / set.omega(l) - 1.0).powi(2);
+                    out.turn -= set.off_turn(l, turned[l]).0.powi(2);
                     if set.darts(l) {
                         let moved: f32 = (0..2).map(|a| (w.body.center[a][l] - was[a][l]).powi(2)).sum();
                         out.turn -= STAY * moved / (ROOM * ROOM);

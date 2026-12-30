@@ -179,7 +179,7 @@ fn rewind(b: &Brain, shots: &[Shot], set: &Setup, aim: &Aim, slopes: &mut Slopes
                     .map_or(0.0, |want| steer * astray(turned[l] - want).1 * per_turn(n, set));
                 let backing = asks.way[i][l] == Some(Way::Back);
                 let sharp = if asks.sharp[i][l] {
-                    2.0 * turn * (turned[l] / set.omega(l) - 1.0) / set.omega(l) / asks.turned()
+                    turn * set.off_turn(l, turned[l]).1 / asks.turned()
                 } else {
                     0.0
                 };
