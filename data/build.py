@@ -18,6 +18,7 @@ SOURCES = {
     "wiring.csv": TOOLBOX + "herm_full_edgelist.csv",
     "transmitters.xlsx": TOOLBOX + "elife-95402-supp2-v1.xlsx",
     "amines.csv": TOOLBOX + "edgelist_MA.csv",
+    "peptides.csv": TOOLBOX + "edgelist_NP.csv",
     "cells.csv": TOOLBOX + "all_cell_info.csv",
     "signs.xlsx": "https://doi.org/10.1371/journal.pcbi.1007974.s005",
 }
@@ -120,6 +121,12 @@ sources = collections.defaultdict(set)
 for a, b, t, rec in csv.reader(io.StringIO((raw / "amines.csv").read_text())):
     sources[t].add(index[unpad(a)])
 
+peptides = collections.defaultdict(lambda: (set(), set()))
+for a, b, t, rec in csv.reader(io.StringIO((raw / "peptides.csv").read_text())):
+    if unpad(a) in index and unpad(b) in index:
+        peptides[t, rec][0].add(index[unpad(a)])
+        peptides[t, rec][1].add(index[unpad(b)])
+
 out = {
     "neurons": [
         {
@@ -139,6 +146,7 @@ out = {
     "neuromuscular": [[index[a], body.index(m), w, -1 if main_transmitter(a) == "GABA" else 1] for (a, m), w in sorted(muscles.items())],
     "organs": [[index[a], k, w] for (a, k), w in sorted(organ.items())],
     "amines": [{"amine": t, "receptor": r, "from": sorted(sources[t]), "to": sorted(v)} for (t, r), v in sorted(amines.items())],
+    "peptides": [{"amine": t, "receptor": r, "from": sorted(v[0]), "to": sorted(v[1])} for (t, r), v in sorted(peptides.items())],
 }
 (here / "brain.json").write_text(json.dumps(out, separators=(",", ":")))
 
@@ -147,4 +155,5 @@ if __name__ == "__main__":
     print(len(out["chemical"]), "chemical,", len(out["gap"]), "gap,", len(out["neuromuscular"]), "neuromuscular")
     print("signs", collections.Counter(e[3] for e in out["chemical"]))
     print("class pairs", len({(group[a], group[b]) for a, b in chemical}), "gap pairs", len({tuple(sorted((group[a], group[b]))) for a, b in gaps}))
+    print(len({t for t, _ in peptides}), "neuropeptides,", len(peptides), "peptide-receptor pairs")
     print("transmitters", collections.Counter(main_transmitter(n) for n in names))

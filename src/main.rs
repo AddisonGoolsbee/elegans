@@ -1,5 +1,9 @@
 use clap::{Parser, Subcommand};
+use std::path::PathBuf;
 use std::time::Instant;
+use worm::brain::Anatomy;
+use worm::evolve::{Genome, Plan, evolve, examine};
+use worm::life::Score;
 use worm::v1::{self, Setup, lab};
 
 #[derive(Parser)]
@@ -10,7 +14,33 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// The original 10-neuron worm
+    /// Evolve connection strengths, resuming from the output file if it exists
+    Train {
+        out: PathBuf,
+        /// Worm to start from
+        #[arg(long)]
+        from: Option<PathBuf>,
+        #[arg(long, default_value_t = 1000)]
+        gens: usize,
+        #[arg(long, default_value_t = 64)]
+        pairs: usize,
+        #[arg(long, default_value_t = 0.03)]
+        sigma: f32,
+        #[arg(long, default_value_t = 0.003)]
+        rate: f32,
+        #[arg(long, default_value_t = 40.0)]
+        seconds: f32,
+        /// Weight of finding, fleeing and feeding next to plain crawling
+        #[arg(long, default_value_t = 1.0)]
+        seeking: f32,
+        #[arg(long, default_value_t = 1)]
+        seed: u32,
+    },
+    /// Score a worm on dishes it never trained on
+    Score { model: PathBuf },
+    /// Compare a worm with published measurements of real ones
+    Lab { model: PathBuf },
+    /// The first worm, with 10 made-up neurons
     V1 {
         #[command(subcommand)]
         cmd: V1,
@@ -26,19 +56,39 @@ enum V1 {
         #[arg(long, default_value_t = 450)]
         gens: usize,
         #[arg(long, default_value = "runs/v1.json")]
-        out: std::path::PathBuf,
+        out: PathBuf,
     },
     /// Score every checkpoint and knockout on 400 unseen dishes
     Eval {
         #[arg(default_value = "models/v1.json")]
-        model: std::path::PathBuf,
+        model: PathBuf,
     },
     /// Simulated seconds per real second
     Bench,
 }
 
 fn main() {
-    let Cmd::V1 { cmd } = Cli::parse().cmd;
+    match Cli::parse().cmd {
+        Cmd::Train { out, from, gens, pairs, sigma, rate, seconds, seeking, seed } => {
+            let a = Anatomy::load();
+            let start = if out.exists() { Some(&out) } else { from.as_ref() };
+            let g = start.map_or_else(|| Genome::start(&a), |p| Genome::read(&a, p));
+            evolve(&a, g, &Plan { pairs, gens, sigma, rate, seconds, seeking, seed }, &out);
+        }
+        Cmd::Score { model } => {
+            let a = Anatomy::load();
+            let s = examine(&a, &Genome::read(&a, &model).genes, 2_000_000..2_000_064, 60.0);
+            Score::names().iter().zip(s.values()).for_each(|(n, v)| println!("{n:10} {v:.2}"));
+        }
+        Cmd::Lab { model } => {
+            let a = Anatomy::load();
+            worm::lab::report(&a, &Genome::read(&a, &model).genes);
+        }
+        Cmd::V1 { cmd } => first_worm(cmd),
+    }
+}
+
+fn first_worm(cmd: V1) {
     match cmd {
         V1::Train { seed, gens, out } => {
             let model = lab::train(seed, gens);

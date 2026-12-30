@@ -19,6 +19,9 @@ const MUSCLE_DRIVE: f32 = 3.0;
 const MUSCLE_TONE: f32 = 0.3;
 const MUSCLE_TAU: f32 = 0.1;
 const AMINE_TAU: f32 = 2.0;
+const PEPTIDE_TAU: f32 = 10.0;
+/// Chemicals drift slowly, so their effect is refreshed every few steps.
+const MOOD_EVERY: u32 = 10;
 
 #[derive(Deserialize)]
 struct Data {
@@ -29,6 +32,7 @@ struct Data {
     neuromuscular: Vec<(usize, usize, f32, f32)>,
     organs: Vec<(usize, String, f32)>,
     amines: Vec<Amine>,
+    peptides: Vec<Amine>,
 }
 
 #[derive(Deserialize, Clone)]
@@ -69,8 +73,10 @@ pub enum Sense {
     Swallow,
     Stretch,
     GutClock,
+    Hunger,
+    Fed,
 }
-pub const SENSES: usize = 17;
+pub const SENSES: usize = 19;
 
 const RECEPTORS: [(Sense, &[&str]); SENSES] = [
     (Sense::SaltUp, &["ASEL"]),
@@ -96,6 +102,9 @@ const RECEPTORS: [(Sense, &[&str]); SENSES] = [
     (Sense::Swallow, &["NSML", "NSMR"]),
     (Sense::Stretch, &["DVA", "PVDL", "PVDR"]),
     (Sense::GutClock, &["AVL", "DVB"]),
+    // RIC releases octopamine in starved worms. ASI signals that the worm is full.
+    (Sense::Hunger, &["RICL", "RICR"]),
+    (Sense::Fed, &["ASIL", "ASIR"]),
 ];
 
 /// Motor neurons that feel the body bend: dorsal and ventral name prefixes, joints they feel
@@ -127,7 +136,13 @@ fn receptor_sign(r: &str) -> f32 {
     }
 }
 
-const AMINES: [&str; 4] = ["dopamine", "serotonin", "tyramine", "octopamine"];
+/// Chemicals that spread through the body instead of crossing a synapse.
+pub const POOLS: usize = 19;
+pub const CHEMICALS: [&str; POOLS] = [
+    "dopamine", "serotonin", "tyramine", "octopamine", "pdf-1", "pdf-2", "flp-1", "flp-4", "flp-5", "flp-10",
+    "flp-13", "flp-15", "flp-17", "flp-18", "flp-21", "nlp-1", "nlp-12", "nlp-24", "ntc-1",
+];
+const AMINES: usize = 4;
 pub const ORGANS: [&str; 3] = ["pharynx", "vulva", "gut"];
 
 /// The fixed anatomy, plus where each adjustable number lives in the genome.
@@ -158,6 +173,7 @@ pub struct Offsets {
     pub tau: usize,
     pub hold: usize,
     pub amine: usize,
+    pub peptide: usize,
     pub sense: usize,
     pub feel: usize,
     pub adapt: usize,
@@ -225,6 +241,7 @@ impl Anatomy {
             tau: take(n_class),
             hold: take(n_class),
             amine: take(data.amines.len()),
+            peptide: take(data.peptides.len()),
             sense: take(SENSES),
             feel: take(FEEL.len()),
             adapt: take(3),
@@ -249,6 +266,18 @@ impl Anatomy {
         };
         a.set_start();
         a
+    }
+
+    /// Genome sections by name, so saved worms survive new parts being added.
+    pub fn sections(&self) -> Vec<(&'static str, std::ops::Range<usize>)> {
+        let a = self.at;
+        let starts = [
+            ("synapse", a.synapse), ("gap", a.gap), ("muscle", a.muscle), ("organ", a.organ),
+            ("organ_bias", a.organ_bias), ("bias", a.bias), ("tau", a.tau), ("hold", a.hold), ("amine", a.amine),
+            ("peptide", a.peptide), ("sense", a.sense), ("feel", a.feel), ("adapt", a.adapt),
+        ];
+        let ends = starts.iter().skip(1).map(|s| s.1).chain([a.len]);
+        starts.iter().zip(ends).map(|(s, e)| (s.0, s.1..e)).collect()
     }
 
     pub fn class_id(&self, name: &str) -> usize {
@@ -349,12 +378,16 @@ impl Anatomy {
             let w = 8.0 * w / total * grow(g[at.organ + self.class[*i] * ORGANS.len() + o]);
             b.organ.push((*i as u32, o as u32, w));
         }
-        for (k, a) in self.data.amines.iter().enumerate() {
-            let m = AMINES.iter().position(|x| *x == a.amine).unwrap();
-            let w = receptor_sign(&a.receptor) * grow(g[at.amine + k]) * 0.5;
-            a.to.iter().for_each(|&i| b.amine_to.push((m as u32, i as u32, w)));
-            if !b.amine_from.iter().any(|f| f.0 == m as u32) {
-                a.from.iter().for_each(|&i| b.amine_from.push((m as u32, i as u32, 1.0 / a.from.len() as f32)));
+        let amines = self.data.amines.iter().enumerate().map(|(k, a)| {
+            (a, receptor_sign(&a.receptor) * grow(g[at.amine + k]) * 0.5)
+        });
+        // Whether each peptide excites or inhibits is mostly unknown, so these start at zero.
+        let peptides = self.data.peptides.iter().enumerate().map(|(k, a)| (a, g[at.peptide + k]));
+        for (a, w) in amines.chain(peptides) {
+            let m = CHEMICALS.iter().position(|x| *x == a.amine).unwrap() as u32;
+            a.to.iter().for_each(|&i| b.amine_to.push((m, i as u32, w)));
+            if !b.amine_from.iter().any(|f| f.0 == m) {
+                a.from.iter().for_each(|&i| b.amine_from.push((m, i as u32, 1.0 / a.from.len() as f32)));
             }
         }
         for (s, cells) in RECEPTORS {
@@ -417,7 +450,10 @@ pub struct Mind<const L: usize> {
     pub fire: [F<L>; SLOTS],
     pub muscle: [F<L>; MUSCLES],
     pub organ: [F<L>; 3],
-    pub amine: [F<L>; 4],
+    /// Level of each chemical in `CHEMICALS`.
+    pub chemical: [F<L>; POOLS],
+    mood: Box<[F<L>; NEURONS]>,
+    tick: u32,
     /// Zero silences a neuron.
     pub alive: [f32; NEURONS],
 }
@@ -429,7 +465,9 @@ impl<const L: usize> Default for Mind<L> {
             fire: [[0.0; L]; SLOTS],
             muscle: [[0.0; L]; MUSCLES],
             organ: [[0.0; L]; 3],
-            amine: [[0.0; L]; 4],
+            chemical: [[0.0; L]; POOLS],
+            mood: Box::new([[0.0; L]; NEURONS]),
+            tick: 0,
             alive: [1.0; NEURONS],
         }
     }
@@ -479,22 +517,10 @@ impl<const L: usize> Mind<L> {
                 }
             }
         }
-        let mut pool = [[0.0f32; L]; 4];
-        for &(m, i, w) in &b.amine_from {
-            for l in 0..L {
-                pool[m as usize][l] = ma(w, self.fire[i as usize][l], pool[m as usize][l]);
-            }
+        if self.tick % MOOD_EVERY == 0 {
+            self.refresh_mood(b);
         }
-        for m in 0..4 {
-            for l in 0..L {
-                self.amine[m][l] += DT / AMINE_TAU * (pool[m][l] - self.amine[m][l]);
-            }
-        }
-        for &(m, i, w) in &b.amine_to {
-            for l in 0..L {
-                drive[i as usize][l] = ma(w, self.amine[m as usize][l], drive[i as usize][l]);
-            }
-        }
+        self.tick += 1;
 
         let was = self.level;
         for i in 0..NEURONS {
@@ -503,7 +529,7 @@ impl<const L: usize> Mind<L> {
             gather(&b.gap[b.gap_start[i] as usize..b.gap_start[i + 1] as usize], &was, &mut v);
             let n = noise.next();
             for l in 0..L {
-                let x = v[l] + b.bias[i] + b.hold[i] * self.fire[i][l];
+                let x = v[l] + self.mood[i][l] + b.bias[i] + b.hold[i] * self.fire[i][l];
                 self.level[i][l] = (was[i][l] + b.rate[i] * x) * b.decay[i] + b.jitter[i] * n[l];
             }
         }
@@ -530,6 +556,27 @@ impl<const L: usize> Mind<L> {
             for l in 0..L {
                 let want = release(2.0 * (work[o][l] + b.organ_bias[o]));
                 self.organ[o][l] += DT / 0.3 * (want - self.organ[o][l]);
+            }
+        }
+    }
+
+    fn refresh_mood(&mut self, b: &Brain) {
+        let mut pool = [[0.0f32; L]; POOLS];
+        for &(m, i, w) in &b.amine_from {
+            for l in 0..L {
+                pool[m as usize][l] = ma(w, self.fire[i as usize][l], pool[m as usize][l]);
+            }
+        }
+        for m in 0..POOLS {
+            let tau = if m < AMINES { AMINE_TAU } else { PEPTIDE_TAU };
+            for l in 0..L {
+                self.chemical[m][l] += DT * MOOD_EVERY as f32 / tau * (pool[m][l] - self.chemical[m][l]);
+            }
+        }
+        *self.mood = [[0.0; L]; NEURONS];
+        for &(m, i, w) in &b.amine_to {
+            for l in 0..L {
+                self.mood[i as usize][l] = ma(w, self.chemical[m as usize][l], self.mood[i as usize][l]);
             }
         }
     }

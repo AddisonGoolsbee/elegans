@@ -1,7 +1,7 @@
 use worm::{brain::*, dish::Dish, worm::Worm, evolve::Genome};
 fn main() {
     let a = Anatomy::load();
-    let g = match std::env::args().nth(1) { Some(p) => Genome::read(p.as_ref()).genes, None => a.start.clone() };
+    let g = match std::env::args().nth(1) { Some(p) => Genome::read(&a, p.as_ref()).genes, None => a.start.clone() };
     let b = a.compile(&g);
     let d = Dish::<4, 1>::blank();
     let mut w = Worm::new([0.0; 4], [0.0; 4], [0.0; 4], &d, 1);

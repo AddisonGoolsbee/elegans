@@ -8,6 +8,10 @@ use crate::lanes::{F, Noise, map};
 pub const HOME: f32 = 20.0;
 /// Seconds between the gut's own contraction signals.
 const GUT_PERIOD: f32 = 45.0;
+/// Seconds without food until fully hungry. Sawin et al. 2000 saw starved behavior after 30 minutes.
+const STARVE: f32 = 1800.0;
+/// Seconds of steady eating to get full again.
+const REFILL: f32 = 600.0;
 
 pub struct Worm<const L: usize> {
     pub body: Body<L>,
@@ -20,6 +24,8 @@ pub struct Worm<const L: usize> {
     pub poke: [F<L>; 2],
     pub food: F<L>,
     pub eaten: F<L>,
+    /// 0 full, 1 starved.
+    pub hunger: F<L>,
     pub time: f32,
     noise: Noise<L>,
 }
@@ -37,6 +43,7 @@ impl<const L: usize> Worm<L> {
             poke: [[0.0; L]; 2],
             food: [0.0; L],
             eaten: [0.0; L],
+            hunger: [0.0; L],
             time: 0.0,
             noise: Noise::new(seed),
         }
@@ -88,7 +95,10 @@ impl<const L: usize> Worm<L> {
         set(Sense::FrontTouch, &|l| self.poke[0][l] + press(l, 2..LINKS / 2));
         set(Sense::BackTouch, &|l| self.poke[1][l] + press(l, LINKS / 2..LINKS));
         set(Sense::Lawn, &|l| under[l]);
-        set(Sense::Swallow, &|l| self.food[l] * self.mind.organ[0][l]);
+        // Eating excites NSM more in a worm that has gone without.
+        set(Sense::Swallow, &|l| self.food[l] * self.mind.organ[0][l] * (0.4 + 0.6 * self.hunger[l]));
+        set(Sense::Hunger, &|l| self.hunger[l]);
+        set(Sense::Fed, &|l| 1.0 - self.hunger[l]);
         set(Sense::Stretch, &|l| self.body.curvature.iter().map(|c| c[l]).sum::<f32>() / 100.0);
         let gut = if self.time % GUT_PERIOD > GUT_PERIOD - 2.0 { 1.0 } else { 0.0 };
         set(Sense::GutClock, &|_| gut);
@@ -107,7 +117,9 @@ impl<const L: usize> Worm<L> {
         self.mind.step(b, &self.senses, &self.body.curvature, &mut self.noise);
         self.body.step(&self.mind.pull(), &dish.drag, dish.wall, DT);
         for l in 0..L {
-            self.eaten[l] += DT * self.food[l] * 5.0 * self.mind.organ[0][l];
+            let bite = self.food[l] * self.mind.organ[0][l];
+            self.eaten[l] += DT * 5.0 * bite;
+            self.hunger[l] = (self.hunger[l] + DT * ((1.0 - bite) / STARVE - bite / REFILL)).clamp(0.0, 1.0);
         }
         self.time += DT;
     }

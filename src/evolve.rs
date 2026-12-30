@@ -4,9 +4,19 @@ use crate::life::{Score, TERMS, live, setup};
 use crate::rng::Mt;
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::path::Path;
 
-#[derive(Serialize, Deserialize, Clone)]
+type Sections = BTreeMap<String, Vec<f32>>;
+
+#[derive(Serialize, Deserialize)]
+struct Saved {
+    generation: usize,
+    genes: Sections,
+    history: Vec<(usize, Sections)>,
+}
+
+#[derive(Clone)]
 pub struct Genome {
     pub generation: usize,
     pub genes: Vec<f32>,
@@ -15,17 +25,40 @@ pub struct Genome {
 }
 
 impl Genome {
-    pub fn read(path: &Path) -> Self {
-        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+    pub fn start(a: &Anatomy) -> Self {
+        Self { generation: 0, genes: a.start.clone(), history: vec![] }
     }
 
-    pub fn write(&self, path: &Path) {
+    /// Sections the file lacks, or that changed size, keep their starting values.
+    pub fn read(a: &Anatomy, path: &Path) -> Self {
+        let s: Saved = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let load = |m: &Sections| {
+            let mut g = a.start.clone();
+            for (name, r) in a.sections() {
+                match m.get(name) {
+                    Some(v) if v.len() == r.len() => g[r].copy_from_slice(v),
+                    _ => eprintln!("{}: starting fresh on {name}", path.display()),
+                }
+            }
+            g
+        };
+        Self {
+            generation: s.generation,
+            genes: load(&s.genes),
+            history: s.history.iter().map(|(g, m)| (*g, load(m))).collect(),
+        }
+    }
+
+    pub fn write(&self, a: &Anatomy, path: &Path) {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        let round = |v: &[f32]| v.iter().map(|x| (x * 1e4).round() / 1e4).collect::<Vec<_>>();
-        let out = Genome {
+        let save = |g: &[f32]| -> Sections {
+            let round = |x: &f32| (x * 1e4).round() / 1e4;
+            a.sections().into_iter().map(|(n, r)| (n.to_string(), g[r].iter().map(round).collect())).collect()
+        };
+        let out = Saved {
             generation: self.generation,
-            genes: round(&self.genes),
-            history: self.history.iter().map(|(g, v)| (*g, round(v))).collect(),
+            genes: save(&self.genes),
+            history: self.history.iter().map(|(g, v)| (*g, save(v))).collect(),
         };
         let part = path.with_extension("part");
         std::fs::write(&part, serde_json::to_string(&out).unwrap()).unwrap();
@@ -101,8 +134,10 @@ pub fn evolve(a: &Anatomy, mut from: Genome, plan: &Plan, out: &Path) -> Genome 
                 s.total(1.0),
                 parts.join("  ")
             );
-            from.history.push((from.generation, from.genes.clone()));
-            from.write(out);
+            if from.generation >= from.history.last().map_or(0, |h| h.0 + h.0 / 4 + 20) {
+                from.history.push((from.generation, from.genes.clone()));
+            }
+            from.write(a, out);
         }
     }
     from

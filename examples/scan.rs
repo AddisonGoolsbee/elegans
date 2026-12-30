@@ -30,5 +30,5 @@ fn main() {
     }
     let mut g = a.start.clone();
     for (k, x) in knobs.iter().zip(&all[0].1) { k.1.iter().for_each(|&i| g[i] = *x); }
-    Genome { generation: 0, genes: g, history: vec![] }.write("runs/scan.json".as_ref());
+    Genome { generation: 0, genes: g, history: vec![] }.write(&a, "runs/scan.json".as_ref());
 }
