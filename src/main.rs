@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use std::time::Instant;
 use worm::brain::Anatomy;
 use worm::evolve::{Course, Genome, Plan, evolve, examine, learn};
+use worm::exam::exam;
 use worm::life::{Lesson, Score};
 use worm::v1::{self, Setup, lab};
 
@@ -57,6 +58,9 @@ enum Cmd {
         /// Longest slope one worm may add
         #[arg(long, default_value_t = 0.3)]
         clip: f32,
+        /// Random shift of every gene, in units of its scale, different for every batch of dishes
+        #[arg(long, default_value_t = 0.0)]
+        shake: f32,
         /// What to teach: gaits, then switch, hold and all
         #[arg(long, value_enum, default_value = "all")]
         lesson: Lesson,
@@ -65,6 +69,13 @@ enum Cmd {
         seeking: f32,
         #[arg(long, default_value_t = 1)]
         seed: u32,
+    },
+    /// Grade what worms do in dishes they never trained on, side by side
+    Exam {
+        models: Vec<PathBuf>,
+        /// Which set of dishes. Training picks brains on 0
+        #[arg(long, default_value_t = 1)]
+        paper: u32,
     },
     /// Score a worm on dishes it never trained on
     Score { model: PathBuf },
@@ -116,11 +127,21 @@ fn main() {
             let g = start.map_or_else(|| Genome::start(&a), |p| Genome::read(&a, p));
             evolve(&a, g, &Plan { pairs, gens, sigma, rate, seconds, seeking, seed }, &out);
         }
-        Cmd::Learn { out, from, gens, dishes, rate, seconds, keep, clip, seeking, lesson, seed } => {
+        Cmd::Learn { out, from, gens, dishes, rate, seconds, keep, clip, shake, seeking, lesson, seed } => {
             let a = Anatomy::load();
             let start = if out.exists() { Some(&out) } else { from.as_ref() };
             let g = start.map_or_else(|| Genome::start(&a), |p| Genome::read(&a, p));
-            learn(&a, g, &Course { dishes, gens, rate, seconds, keep, clip, seeking, lesson, seed }, &out);
+            learn(&a, g, &Course { dishes, gens, rate, seconds, keep, clip, shake, seeking, lesson, seed }, &out);
+        }
+        Cmd::Exam { models, paper } => {
+            let a = Anatomy::load();
+            let all: Vec<_> = models.iter().map(|m| exam(&a, &Genome::read(&a, m).genes, paper)).collect();
+            println!("{:34}{}  none to full marks", "", models.iter().map(|m| format!("{:>16}", m.file_stem().unwrap().to_string_lossy())).collect::<String>());
+            for (i, m) in all[0].0.iter().enumerate() {
+                let row: String = all.iter().map(|e| format!("{:9.2} ({:3.0}%)", e.0[i].value, 100.0 * e.0[i].credit())).collect();
+                println!("{:34}{row}  {} to {}", m.name, m.scale.0, m.scale.1);
+            }
+            println!("{:34}{}", "GRADE", all.iter().map(|e| format!("{:15.1}%", e.grade())).collect::<String>());
         }
         Cmd::Score { model } => {
             let a = Anatomy::load();
