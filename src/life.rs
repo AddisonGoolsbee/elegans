@@ -3,7 +3,7 @@
 use crate::body::{AGAR, JOINTS, LINKS, WATER};
 use crate::brain::{Brain, DT};
 use crate::dish::{Dish, PLATE};
-use crate::lanes::F;
+use crate::lanes::{F, release};
 use crate::rng::Mt;
 use crate::worm::Worm;
 use std::f32::consts::TAU;
@@ -118,7 +118,7 @@ const STEER: f32 = 0.14;
 /// Closer to the salt than this there is nothing to steer for, mm.
 const THERE: f32 = 0.7;
 
-pub const TERMS: usize = 9;
+pub const TERMS: usize = 10;
 
 /// Means over the dishes each applies to.
 #[derive(Clone, Copy, Default, Debug)]
@@ -141,25 +141,27 @@ pub struct Score {
     pub turn: f32,
     /// Like `shape`, just after a touch on the tail while backing up.
     pub heed: f32,
+    /// 0 when the touch neurons are silent in worms nothing touches, as real ones are, -1 when they always fire.
+    pub quiet: f32,
     /// Body lengths per second, headward. Not trained on. Real worms made 0.232.
     pub speed: f32,
 }
 
 impl Score {
     pub fn total(&self, seeking: f32) -> f32 {
-        8.0 * self.shape + 8.0 * self.joints + 4.0 * self.turn + 3.0 * self.heed + 8.0 * self.back + self.straight + seeking * (self.salt + 4.0 * self.steer)
+        8.0 * self.shape + 8.0 * self.joints + 4.0 * self.turn + 3.0 * self.heed + 8.0 * self.quiet + 8.0 * self.back + self.straight + seeking * (self.salt + 4.0 * self.steer)
     }
 
     pub fn names() -> [&'static str; TERMS] {
-        ["shape", "straight", "salt", "steer", "back", "joints", "turn", "heed", "speed"]
+        ["shape", "straight", "salt", "steer", "back", "joints", "turn", "heed", "quiet", "speed"]
     }
 
     pub fn values(&self) -> [f32; TERMS] {
-        [self.shape, self.straight, self.salt, self.steer, self.back, self.joints, self.turn, self.heed, self.speed]
+        [self.shape, self.straight, self.salt, self.steer, self.back, self.joints, self.turn, self.heed, self.quiet, self.speed]
     }
 
-    pub fn from_values([shape, straight, salt, steer, back, joints, turn, heed, speed]: [f32; TERMS]) -> Self {
-        Self { shape, straight, salt, steer, back, joints, turn, heed, speed }
+    pub fn from_values([shape, straight, salt, steer, back, joints, turn, heed, quiet, speed]: [f32; TERMS]) -> Self {
+        Self { shape, straight, salt, steer, back, joints, turn, heed, quiet, speed }
     }
 }
 
@@ -269,6 +271,15 @@ impl Setup {
 
     fn lanes(&self, t: Task) -> impl Iterator<Item = usize> + '_ {
         (0..LANES).filter(move |&l| self.task(l) == t)
+    }
+
+    fn untouched(&self) -> impl Iterator<Item = usize> + '_ {
+        (0..LANES).filter(|&l| !matches!(self.task(l), Task::Front | Task::Rear))
+    }
+
+    /// How many readings of touch neurons the score averages over.
+    fn calls(&self, feelers: &[usize], steps: f32) -> f32 {
+        (self.untouched().count() * feelers.len()) as f32 * steps
     }
 
     /// Dishes with that task, at least 1 so it can divide.
@@ -633,6 +644,8 @@ pub fn live(b: &Brain, set: &Setup, seconds: f32) -> Score {
     let mut from = [0.0f32; LANES];
     let mut plan = [(None, 0.0f32); LANES];
     let mut was = [[0.0f32; LANES]; 2];
+    let feelers = b.touch_cells();
+    let mut noisy = 0.0f64;
     for k in 0..steps {
         d.drip = set.drip(k);
         d.salt_base = set.salt(k);
@@ -674,6 +687,9 @@ pub fn live(b: &Brain, set: &Setup, seconds: f32) -> Score {
                 out.straight -= share * set.lanes(Task::Bare).map(|l| dizzy(turns[l])).sum::<f32>() / set.count(Task::Bare);
                 out.straight -= share * (0..PAIR).filter(|&l| asks.plain(set, l, at / STRETCH)).map(|l| dizzy(0.5 * (turns[l] + turns[l + PAIR]))).sum::<f32>() / PAIR as f32;
             }
+            for &i in &feelers {
+                noisy += set.untouched().map(|l| release(w.mind.level[i][l]).powi(2) as f64).sum::<f64>();
+            }
             for l in 0..LANES {
                 fits[l].add(at, &w.body.curvature, l);
                 out.speed += w.body.speed[l] / n / LANES as f32;
@@ -704,6 +720,7 @@ pub fn live(b: &Brain, set: &Setup, seconds: f32) -> Score {
     out.back /= asked[1];
     out.turn /= asks.turned();
     out.heed /= asks.heeded();
+    out.quiet = -(noisy / set.calls(&feelers, n) as f64) as f32;
     out.straight -= SPIN * spin / (0.5 * asked[1]);
     for way in [Way::Ahead, Way::Back] {
         out.joints -= misses(&seen, &asks, way).iter().map(|m| m * m).sum::<f32>() / JOINTS as f32;

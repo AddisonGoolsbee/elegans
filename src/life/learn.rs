@@ -113,7 +113,8 @@ fn rewind(b: &Brain, shots: &[Shot], set: &Setup, aim: &Aim, slopes: &mut Slopes
     let z = [0.0f32; LANES];
     let mut d = set.dish.clone();
     let stiff = joint_stiffness();
-    let [shape, straight, salt, steer, back, joints, turn, heed, _] = aim.price;
+    let [shape, straight, salt, steer, back, joints, turn, heed, quiet, _] = aim.price;
+    let feelers = b.touch_cells();
 
     let mut asks = Asks::default();
     span.clone().step_by(WINDOW).for_each(|first| asks.next(set, &shots[first + 1].center));
@@ -266,6 +267,14 @@ fn rewind(b: &Brain, shots: &[Shot], set: &Setup, aim: &Aim, slopes: &mut Slopes
         unbend(&bend, &mut body.angle);
         let (pull, tension) = body::back(&was.pose(), &now.pose(), &now.tension, &d.drag, &stiff, DT, &mut body, &z);
         mind.pull(&pull, &tension);
+        if span.contains(&k) {
+            for &i in &feelers {
+                for l in set.untouched() {
+                    let level = now.level[i][l];
+                    mind.level[i][l] -= quiet * release(level) / (1.0 + level.abs()).powi(2) / set.calls(&feelers, n);
+                }
+            }
+        }
         let (senses, felt) = mind.back(
             b, &was.view(), &now.view(), &now.senses, &was.curvature, &mut was.noise.clone(), k as u32, slopes,
         );

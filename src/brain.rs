@@ -502,6 +502,12 @@ pub struct Brain {
 }
 
 impl Brain {
+    /// Neurons that feel touch.
+    pub fn touch_cells(&self) -> Vec<usize> {
+        let touch = [Sense::FrontTouch as u32, Sense::BackTouch as u32];
+        self.sense.iter().filter(|s| touch.contains(&s.0)).map(|s| s.1 as usize).collect()
+    }
+
     /// The same brain with some senses cut off.
     pub fn numb(&self, senses: &[Sense]) -> Self {
         let mut b = self.clone();
