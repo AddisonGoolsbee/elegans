@@ -7,10 +7,10 @@ Watch it: https://elegans.gools.be
 It does three things so far, each checked against filmed worms or with the sense behind it cut:
 
 - Crawls with the shape, speed and stride of 12 filmed worms.
-- Finds salt by taste, steering left or right as needed. 97% of worms reach it, 5% when there is none and 3% with their taste cells killed.
-- Backs away from repellent with the backward wave of 40 filmed reversals, then crawls off another way.
+- Finds salt by taste, steering left or right as needed. 98 to 99% of worms reach it, 8% when there is none and 6% with their taste cells killed.
+- Backs away from repellent on its nose with the backward wave of 40 filmed reversals, and crawls on forward once its tail is in it too.
 
-It can't turn sharply, smell, eat or feel touch yet, so it loops around the salt once it arrives. The tip of its tail bends too little, and in lasting repellent it always backs up curving to one side. Skills come back one at a time, each once the ones before it hold up.
+It can't turn sharply, smell, eat or feel touch yet. So it loops around the salt once it arrives, and shuttles at the edge of repellent for minutes: only 27% find salt behind a patch of it. Skills come back one at a time, each once the ones before it hold up.
 
 ### Real, guessed and missing
 

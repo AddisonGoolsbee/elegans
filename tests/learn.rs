@@ -10,7 +10,8 @@ const NUDGES: [f32; 4] = [2e-5, 4e-5, 7e-5, 1e-4];
 #[test]
 fn slopes_match_small_changes() {
     let a = Anatomy::load();
-    let mut g = Genome::read(&a, "models/worm.json".as_ref()).genes;
+    // Not the published brain: one near a tipping point has slopes too short to measure.
+    let mut g = Genome::read(&a, "tests/brain.json".as_ref()).genes;
     // Tiring has a corner at zero.
     a.sections().iter().filter(|s| s.0 == "fatigue").for_each(|s| g[s.1.clone()].iter_mut().for_each(|x| *x = x.max(0.05)));
     let set = setup(3);
