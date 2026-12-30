@@ -6,6 +6,8 @@ pub struct Slopes<const L: usize> {
     input: Vec<[F<L>; 2]>,
     bias: Vec<F<L>>,
     hold: Vec<F<L>>,
+    fatigue: Vec<F<L>>,
+    rest: Vec<F<L>>,
     rate: Vec<F<L>>,
     jitter: Vec<F<L>>,
     decay: Vec<F<L>>,
@@ -26,6 +28,8 @@ impl<const L: usize> Slopes<L> {
             input: vec![[z; 2]; b.input.len()],
             bias: n.clone(),
             hold: n.clone(),
+            fatigue: n.clone(),
+            rest: n.clone(),
             rate: n.clone(),
             jitter: n.clone(),
             decay: n,
@@ -48,6 +52,7 @@ pub struct Want<const L: usize> {
     pub organ: [F<L>; 3],
     pub chemical: [F<L>; POOLS.next_power_of_two()],
     mood: [F<L>; NEURONS],
+    tired: [F<L>; NEURONS],
 }
 
 impl<const L: usize> Default for Want<L> {
@@ -59,11 +64,19 @@ impl<const L: usize> Default for Want<L> {
             organ: [z; 3],
             chemical: [z; POOLS.next_power_of_two()],
             mood: [z; NEURONS],
+            tired: [z; NEURONS],
         }
     }
 }
 
+impl<const L: usize> Mind<L> {
+    pub fn tired(&self) -> [F<L>; NEURONS] {
+        *self.tired
+    }
+}
+
 pub struct View<'a, const L: usize> {
+    pub tired: &'a [F<L>; NEURONS],
     pub level: &'a [F<L>; NEURONS],
     pub muscle: &'a [F<L>; MUSCLES],
     pub organ: &'a [F<L>; 3],
@@ -93,18 +106,18 @@ fn spread<const L: usize, const N: usize>(
 }
 
 impl<const L: usize> Want<L> {
-    /// Adds what the loss wants of the pull at each joint to the muscles that make it.
-    pub fn pull(&mut self, p: &[F<L>; JOINTS]) {
+    /// Adds what the loss wants of the pull and tension at each joint to the muscles that make them.
+    pub fn pull(&mut self, pull: &[F<L>; JOINTS], tension: &[F<L>; JOINTS]) {
         for i in 0..JOINTS {
             for l in 0..L {
-                let h = 0.5 * p[i][l];
-                self.muscle[i][l] += h;
-                self.muscle[24 + i][l] += h;
+                let (p, t) = (0.5 * pull[i][l], 0.25 * tension[i][l]);
+                self.muscle[i][l] += t + p;
+                self.muscle[24 + i][l] += t + p;
                 if i < 23 {
-                    self.muscle[48 + i][l] -= h;
-                    self.muscle[71 + i][l] -= h;
+                    self.muscle[48 + i][l] += t - p;
+                    self.muscle[71 + i][l] += t - p;
                 } else {
-                    self.muscle[71 + i][l] -= 2.0 * h;
+                    self.muscle[71 + i][l] += 2.0 * (t - p);
                 }
             }
         }
@@ -174,7 +187,12 @@ impl<const L: usize> Want<L> {
                 slopes.rate[i][l] += w * decay * x;
                 slopes.decay[i][l] += w * grown;
                 slopes.jitter[i][l] += w * n[l];
-                out[i][l] += b.hold[i] * d;
+                let spare = was.tired[i][l];
+                let t = self.tired[i][l];
+                slopes.fatigue[i][l] -= d * (spare - 0.5);
+                slopes.rest[i][l] += t * (from[i][l] - spare);
+                self.tired[i][l] = t * (1.0 - b.rest[i]) - b.fatigue[i] * d;
+                out[i][l] += b.hold[i] * d + b.rest[i] * t;
                 out[SLOTS + i][l] += w * decay;
             }
             let r = b.input_start[i] as usize..b.input_start[i + 1] as usize;
@@ -261,6 +279,11 @@ impl Anatomy {
             add(at.bias + c, 1.0, &s.bias[i]);
             add(at.hold + c, 1.0, &s.hold[i]);
             add(at.hold + c, -0.5, &s.bias[i]);
+            // Passed on below zero too, so a tireless neuron can learn to tire.
+            add(at.fatigue + c, 1.0, &s.fatigue[i]);
+            if (-2.0..3.5).contains(&g[at.rest + c]) {
+                add(at.rest + c, -b.rest[i], &s.rest[i]);
+            }
             if (-1.2..3.0).contains(&g[at.tau + c]) {
                 add(at.tau + c, -b.rate[i], &s.rate[i]);
                 add(at.tau + c, -0.5 * b.jitter[i], &s.jitter[i]);

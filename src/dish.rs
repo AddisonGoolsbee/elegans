@@ -49,7 +49,8 @@ impl<const L: usize> Default for Lawn<L> {
 }
 
 pub(crate) const EDGE: f32 = 0.15;
-/// How far lawn smell carries before the air above the plate dilutes it, mm.
+/// How far smell drifts before it is lost, mm. A guess. In air it spreads at about 8 mm^2/s (butanone,
+/// arXiv 2301.05905), so a lawn's cloud is steady within seconds.
 pub(crate) const SMELL_REACH: f32 = 4.0;
 
 impl<const L: usize> Lawn<L> {
@@ -116,7 +117,8 @@ impl<const L: usize, const P: usize> Dish<L, P> {
         let mut c = [0.0f32; L];
         for w in &self.lawn {
             for l in 0..L {
-                c[l] += w.density[l] * exp(-w.past_edge(x[l], y[l], l).max(0.0) / SMELL_REACH);
+                let past = w.past_edge(x[l], y[l], l).max(0.0);
+                c[l] += w.density[l] * (w.radius[l] / (w.radius[l] + past)).sqrt() * exp(-past / SMELL_REACH);
             }
         }
         c

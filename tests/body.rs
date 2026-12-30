@@ -8,7 +8,7 @@ fn drive(drag: Drag, hz: f32, waves: f32, dt: f32, seconds: f32) -> (f32, f32) {
     for k in 0..(seconds / dt) as usize {
         let t = k as f32 * dt;
         let pull = std::array::from_fn(|i| [0.7 * (TAU * (hz * t - waves * (i + 1) as f32 * LINK)).sin(); 4]);
-        b.step(&pull, &d, 1e6, dt);
+        b.step(&pull, &pull.map(|p| p.map(|x| 0.5 * x.abs())), &d, 1e6, dt);
         if t > 2.0 {
             dist += b.speed[1] * dt;
             peak = peak.max(b.curvature[12][1].abs());
@@ -47,7 +47,7 @@ fn a_relaxed_body_straightens_and_stays_put() {
     }
     let d = [[AGAR.along], [AGAR.across]];
     for _ in 0..6000 {
-        b.step(&[[0.0]; JOINTS], &d, 1e6, 0.01);
+        b.step(&[[0.0]; JOINTS], &[[0.0]; JOINTS], &d, 1e6, 0.01);
     }
     let bend = b.curvature.iter().map(|c| c[0].abs()).fold(0.0, f32::max);
     assert!(bend < 0.5, "{bend}");
@@ -62,9 +62,33 @@ fn the_wall_holds() {
     for k in 0..6000 {
         let t = k as f32 * 0.01;
         let pull = std::array::from_fn(|i| [0.7 * (TAU * (0.4 * t - 1.5 * i as f32 * LINK)).sin()]);
-        b.step(&pull, &d, 2.0, 0.01);
+        b.step(&pull, &pull.map(|p| p.map(|x| 0.5 * x.abs())), &d, 2.0, 0.01);
         far = far.max(b.head[0][0].hypot(b.head[1][0]));
     }
     println!("furthest {far}");
     assert!(far > 1.9 && far < 2.0 + RADIUS);
+}
+
+#[test]
+fn a_curled_body_does_not_pass_through_itself() {
+    let mut b = Body::<1>::new([0.0], [0.0], [0.0]);
+    let d = [[AGAR.along], [AGAR.across]];
+    let mut closest = f32::MAX;
+    for _ in 0..3000 {
+        b.step(&[[0.7]; JOINTS], &[[0.35]; JOINTS], &d, 1e6, 0.01);
+        let [mut x, mut y] = [b.head[0][0], b.head[1][0]];
+        let mut p = vec![];
+        for i in 0..LINKS {
+            p.push((x, y));
+            x -= LINK * b.cos[i][0];
+            y -= LINK * b.sin[i][0];
+        }
+        for i in 0..LINKS {
+            for j in i + 6..LINKS {
+                closest = closest.min((p[i].0 - p[j].0).hypot(p[i].1 - p[j].1));
+            }
+        }
+    }
+    println!("closest {closest}");
+    assert!(closest > 1.4 * RADIUS, "{closest}");
 }

@@ -8,6 +8,9 @@ const PATCHES: usize = 6;
 /// Spread of a drop as it soaks in, mm^2/s. About that of table salt in water.
 const SOAK: f32 = 1.5e-3;
 
+/// Seconds one worm needs to finish a square mm of thick lawn. A guess, about six hours.
+const LAWN_LASTS: f32 = 20_000.0;
+
 struct Drop {
     amount: f32,
     age: f32,
@@ -146,7 +149,16 @@ pub extern "C" fn stage_step(s: &mut Stage, n: u32) {
             s.worm.poke[side] = [if s.poke[side] > 0.0 { 1.0 } else { 0.0 }];
             s.poke[side] -= DT;
         }
+        let was = s.worm.eaten[0];
         s.worm.step(&s.brain, &s.dish);
+        let bite = (s.worm.eaten[0] - was) / 5.0;
+        let [x, y] = [s.worm.body.head[0][0], s.worm.body.head[1][0]];
+        for w in &mut s.dish.lawn {
+            if (x - w.x[0]).hypot(y - w.y[0]) < w.radius[0] {
+                let area = std::f32::consts::PI * w.radius[0] * w.radius[0];
+                w.density[0] = (w.density[0] - bite / (LAWN_LASTS * area)).max(0.0);
+            }
+        }
     }
 }
 

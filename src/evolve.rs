@@ -187,6 +187,7 @@ pub fn learn(a: &Anatomy, mut from: Genome, plan: &Course, out: &Path) -> Genome
     let mut rng = Mt::new(plan.seed);
     let clock = std::time::Instant::now();
     let aim = Aim::split(plan.keep);
+    let mut saved = clock.elapsed();
     for g in 1..=plan.gens {
         let seeds: Vec<u32> = (0..plan.dishes).map(|_| rng.next_u32()).collect();
         let slopes: Vec<Vec<f32>> = seeds
@@ -209,7 +210,8 @@ pub fn learn(a: &Anatomy, mut from: Genome, plan: &Course, out: &Path) -> Genome
         let slope: Vec<f32> = (0..n).map(|i| slopes.iter().map(|s| s[i]).sum()).collect();
         climb.step(a, &mut from.genes, &slope, g);
         from.generation += 1;
-        if g % 20 == 0 || g == plan.gens {
+        if (clock.elapsed() - saved).as_secs() >= 45 || g == plan.gens {
+            saved = clock.elapsed();
             report(a, &mut from, plan.seconds, clock, out);
         }
     }

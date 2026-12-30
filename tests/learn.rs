@@ -10,9 +10,11 @@ const SECONDS: f32 = 12.0;
 #[test]
 fn slopes_match_small_changes() {
     let a = Anatomy::load();
-    let g = Genome::read(&a, "models/seed.json".as_ref()).genes;
+    let mut g = Genome::read(&a, "models/seed.json".as_ref()).genes;
+    // Tiring has a corner at zero.
+    a.sections().iter().filter(|s| s.0 == "fatigue").for_each(|s| g[s.1.clone()].fill(0.5));
     let set = setup(3);
-    for (name, nudge) in [("crawl", 2e-3), ("salt", 1e-3), ("heat", 1e-3), ("pump", 2e-3), ("work", 2e-3)] {
+    for (name, nudge) in [("crawl", 2e-3), ("salt", 1e-3), ("heat", 1e-3), ("pump", 2e-3), ("work", 2e-3), ("wave", 1e-3)] {
         let term = Score::names().iter().position(|n| *n == name).unwrap();
         let price: [f32; TERMS] = std::array::from_fn(|i| if i == term { 1.0 } else { 0.0 });
         let slopes = study(&a, &g, &set, SECONDS, &Aim { price, keep: 1.0, say: [1.0; LANES] });

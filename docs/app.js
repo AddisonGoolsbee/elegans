@@ -223,6 +223,7 @@ function waveColumn(bend) {
   add("Time spent backing up", Math.round(100 * L.normal.reverse_share) + "%", "16%");
   add("Backing speed, mm/s", Math.abs(L.normal.reverse).toFixed(2), "0.24 to 0.33", 1);
   add("Strides per second, swimming in water", L.water.hz.toFixed(2), "about 2", 1);
+  add("Muscle fires ahead of the bend by", Math.round(L.normal.lead) + "°", "about 45°", 1);
   for (const a of L.ablations) add(`${a.class} destroyed: forward speed`, pc(a.simulated[1]), pc(a.real[1]), 1);
   for (const a of L.ablations) add(`${a.class} destroyed: backing speed`, L.normal.reverse_share > 0.01 ? pc(a.simulated[2]) : "doesn't back up yet", pc(a.real[2]), 1);
   for (const u of L.senses) add(u.skill + ", score out of 1", `${u.with.toFixed(2)}, or ${u.without.toFixed(2)} with that sense cut`, "clearly better with it");

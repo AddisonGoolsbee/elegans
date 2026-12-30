@@ -1,16 +1,20 @@
 //! Slopes of the score along every gene, by running a life backwards. For training only.
 //!
 //! Where the real score counts events or goes flat, the slope comes from a smooth stand-in: stride
-//! rate from how fast the body bends and backing time from a soft threshold. Everything else is the
-//! slope of the score itself.
+//! rate from the phase of the bending wave, and backing time from soft thresholds. Everything else is
+//! the slope of the score itself.
 use super::*;
 use crate::body::learn as body;
-use crate::body::learn::Pose;
+use crate::body::learn::{Pose, WantWave};
+use crate::body::{LINK, MAX_CURVATURE, joint_stiffness};
 use crate::brain::learn::{Slopes, View, Want};
 use crate::brain::{Anatomy, MUSCLES, NEURONS, SENSES, Sense};
 use crate::lanes::Noise;
 
 struct Shot {
+    tired: [Lanes; NEURONS],
+    pull: [Lanes; JOINTS],
+    tension: [Lanes; JOINTS],
     level: [Lanes; NEURONS],
     muscle: [Lanes; MUSCLES],
     organ: [Lanes; 3],
@@ -32,7 +36,11 @@ struct Shot {
 
 impl Shot {
     fn of(w: &Worm<LANES>) -> Self {
+        let (pull, tension) = w.mind.pull();
         Self {
+            tired: w.mind.tired(),
+            pull,
+            tension,
             level: *w.mind.level.first_chunk().unwrap(),
             muscle: w.mind.muscle,
             organ: w.mind.organ,
@@ -58,7 +66,7 @@ impl Shot {
     }
 
     fn view(&self) -> View<'_, LANES> {
-        View { level: &self.level, muscle: &self.muscle, organ: &self.organ, chemical: &self.chemical }
+        View { tired: &self.tired, level: &self.level, muscle: &self.muscle, organ: &self.organ, chemical: &self.chemical }
     }
 }
 
@@ -120,8 +128,11 @@ struct Plan {
     eat: Lanes,
     rest: Lanes,
     whole: [[Lanes; 2]; 4],
-    fast: Lanes,
-    wide: Lanes,
+    /// Of every moment's share of a clean wave.
+    wave: Lanes,
+    /// Of the phase of the bending wave, from joints a quarter wave apart, and their mean bends.
+    phase: Lanes,
+    rest_bend: [Lanes; 2],
     turn: Lanes,
     kink: [Lanes; JOINTS],
 }
@@ -145,31 +156,50 @@ pub fn study(a: &Anatomy, genes: &[f32], set: &Setup, seconds: f32, aim: &Aim) -
     }
     let far = shots.iter().flat_map(|s| (0..LANES).map(|l| s.center[0][l].hypot(s.center[1][l]))).fold(0.0, f32::max);
     assert!(far < d.wall - 1.0, "slopes know nothing of the wall");
-    let slow = smooth_speed(&shots);
-    let plan = plan(&shots, &slow, set, seconds, aim);
+    let track = Track::of(&shots);
+    let plan = plan(&shots, &track, set, seconds, aim);
     let mut slopes = Slopes::new(b);
-    rewind(b, &shots, &slow, set, seconds, aim, &plan, &mut slopes);
+    rewind(b, &shots, &track, set, seconds, aim, &plan, &mut slopes);
     a.gene_slopes(genes, b, &slopes)
 }
 
-fn smooth_speed(shots: &[Shot]) -> Vec<Lanes> {
-    let mut slow = [0.0; LANES];
-    shots[1..]
-        .iter()
-        .map(|s| {
-            slow = map(|l| slow[l] + DT / 0.5 * (s.speed[l] - slow[l]));
-            slow
-        })
-        .collect()
+/// Running views of how a worm moves, as `live` keeps them.
+struct Track {
+    slow: Lanes,
+    drift: Lanes,
+    wave: Wave<LANES>,
+}
+
+impl Track {
+    fn of(shots: &[Shot]) -> Vec<Self> {
+        let (mut slow, mut drift, mut wave) = ([0.0; LANES], [0.0; LANES], Wave::new());
+        shots
+            .windows(2)
+            .map(|s| {
+                slow = map(|l| slow[l] + DT / 0.5 * (s[1].speed[l] - slow[l]));
+                drift = map(|l| drift[l] + DT / 1.5 * (s[1].speed[l] - drift[l]));
+                wave.watch(&s[0].curvature, &s[1].curvature, 1.0 - DT / 1.0);
+                Self { slow, drift, wave }
+            })
+            .collect()
+    }
+
+    fn backing(&self, l: usize) -> bool {
+        self.drift[l] < -0.03 && self.wave.overall(l) < -0.3
+    }
+
+    /// Slopes along drift and wave of a soft version of `backing`.
+    fn soft_backing(&self, l: usize) -> (f32, f32) {
+        let step = |x: f32| (0.5 + 0.5 * x / (1.0 + x.abs()), 0.5 / (1.0 + x.abs()).powi(2));
+        let (a, da) = step((-0.03 - self.drift[l]) / 0.03);
+        let (b, db) = step((-0.3 - self.wave.overall(l)) / 0.2);
+        (-da / 0.03 * b, -a * db / 0.2)
+    }
 }
 
 const WATCH: [usize; 4] = [2, 7, 12, 17];
-
-/// Minus the slope of a soft count of the moments spent backing up.
-fn soft(v: f32) -> f32 {
-    let x = (-(v + 0.05).abs() / 0.02).exp();
-    x / (1.0 + x).powi(2) / 0.02
-}
+/// About a quarter wave apart, around the joint whose strides are counted.
+const QUARTER: [usize; 2] = [10, 14];
 
 fn first_scored(steps: usize) -> usize {
     (0..steps).find(|&k| k as f32 * DT >= SETTLE).unwrap()
@@ -191,15 +221,15 @@ fn reacting(set: &Setup, t: f32, l: usize) -> bool {
     (0..2).any(|p| (0.3..3.5).contains(&(t - set.pokes[p][l])))
 }
 
-fn plan(shots: &[Shot], slow: &[Lanes], set: &Setup, seconds: f32, aim: &Aim) -> Plan {
-    let [crawl, salt, food, repellent, heat, front, back, pump, wander, graze, rhythm, whole, straight, _] = aim.price;
-    let steps = slow.len();
+fn plan(shots: &[Shot], track: &[Track], set: &Setup, seconds: f32, aim: &Aim) -> Plan {
+    let [crawl, salt, food, repellent, heat, front, back, pump, wander, graze, rhythm, whole, wave, straight, _] = aim.price;
+    let steps = track.len();
     let first = first_scored(steps);
     let n = steps as f32 - SETTLE / DT;
     let z = [0.0f32; LANES];
     let mut p = Plan {
         travel: z, back: z, pace: z, near: z, clear: z, calm: [z; 2], jolt: [z; 2], goal: z, eat: z, rest: z,
-        whole: [[z; 2]; 4], fast: z, wide: z, turn: z, kink: [z; JOINTS],
+        whole: [[z; 2]; 4], wave: z, phase: z, rest_bend: [z; 2], turn: z, kink: [z; JOINTS],
     };
     let after = |f: &mut dyn FnMut(usize, f32, &Shot)| (first..steps).for_each(|k| f(k, k as f32 * DT, &shots[k + 1]));
     let count = |t: Task| TASKS.iter().filter(|&&x| x == t).count() as f32;
@@ -210,8 +240,8 @@ fn plan(shots: &[Shot], slow: &[Lanes], set: &Setup, seconds: f32, aim: &Aim) ->
         let mut last = facing(&shots[first + 1], l);
         let mut sums = [[(0.0f32, 0.0f32); 2]; 3];
         after(&mut |k, t, s| {
-            let v = slow[k][l];
-            back_time += if v < -0.05 { 1.0 } else { 0.0 };
+            let v = track[k].slow[l];
+            back_time += if track[k].backing(l) { 1.0 } else { 0.0 };
             pace += v.abs();
             on += s.food[l];
             late += if t > 0.6 * seconds { 1.0 } else { 0.0 };
@@ -268,23 +298,25 @@ fn plan(shots: &[Shot], slow: &[Lanes], set: &Setup, seconds: f32, aim: &Aim) ->
         }
         p.rest[l] = -say * pump / (n - on).max(1.0) / LANES as f32;
 
-        for (i, &j) in WATCH.iter().enumerate() {
+        let spread = WATCH.map(|j| {
             let (mut sum, mut square) = (0.0, 0.0);
             after(&mut |_, _, s| {
                 sum += s.curvature[j][l];
                 square += s.curvature[j][l].powi(2);
             });
-            let mean = sum / n;
-            let std = (square / n - mean * mean).max(1e-6).sqrt();
-            p.whole[i][0][l] = mean;
-            if std < 5.0 {
-                p.whole[i][1][l] = say * whole / (4 * LANES) as f32 / 5.0 / (n * std);
-            }
+            (sum / n, (square / n - (sum / n).powi(2)).max(1e-6).sqrt())
+        });
+        let least = (0..4).min_by(|&a, &b| spread[a].1.total_cmp(&spread[b].1)).unwrap();
+        if spread[least].1 < 5.0 {
+            p.whole[least][1][l] = say * whole / LANES as f32 / 5.0 / (n * spread[least].1);
         }
+        for i in 0..4 {
+            p.whole[i][0][l] = spread[i].0;
+        }
+        p.wave[l] = say * wave / LANES as f32 / (n * PARTS as f32);
         if task != Food && task != Graze {
-            let (mut fast, mut wide, mut strides, mut lean, mut bent) = (0.0f32, 0.0f32, 0.0f32, 0.0f32, false);
-            let mean = p.whole[2][0][l];
-            after(&mut |k, _, s| {
+            let (mut strides, mut lean, mut bent) = (0.0f32, 0.0f32, false);
+            after(&mut |_, _, s| {
                 let c = s.curvature[12][l];
                 lean += DT / 3.0 * (c - lean);
                 if !bent && c - lean > 1.0 {
@@ -293,13 +325,15 @@ fn plan(shots: &[Shot], slow: &[Lanes], set: &Setup, seconds: f32, aim: &Aim) ->
                 } else if c - lean < -1.0 {
                     bent = false;
                 }
-                fast += (c - shots[k].curvature[12][l]).powi(2);
-                wide += (c - mean).powi(2);
+                for (i, &j) in QUARTER.iter().enumerate() {
+                    p.rest_bend[i][l] += s.curvature[j][l] / n;
+                }
             });
             let off = ((strides / (n * DT)).max(0.03) / STRIDE).ln();
-            let pay = -say * rhythm / crawlers * (off / 0.1).clamp(-1.0, 1.0);
-            p.fast[l] = pay / fast.max(1e-6);
-            p.wide[l] = -pay / wide.max(1e-6);
+            // A nudge to the phase lasts, so counting it at every moment is right once each count
+            // carries only the share that fades in one step.
+            p.phase[l] = -say * rhythm / crawlers * (off / 0.1).clamp(-1.0, 1.0) / TAU / strides.max(1.0)
+                * (1.0 - aim.keep);
         }
         if matches!(task, Touch | Bare | Graze) {
             let loops = turned.abs() / TAU * 60.0 / (n * DT);
@@ -310,7 +344,7 @@ fn plan(shots: &[Shot], slow: &[Lanes], set: &Setup, seconds: f32, aim: &Aim) ->
         for j in 0..JOINTS {
             let mut sum = 0.0;
             after(&mut |_, _, s| sum += s.curvature[j][l]);
-            p.kink[j][l] = -0.3 * say * straight * sum.signum() / n / 5.0 / (JOINTS * LANES) as f32;
+            p.kink[j][l] = -say * straight * sum.signum() / n / 5.0 / (JOINTS * LANES) as f32;
         }
     }
     p
@@ -321,13 +355,15 @@ struct Rest {
     used_to: [Lanes; 3],
     oxygen_was: Lanes,
     slow: Lanes,
+    drift: Lanes,
+    wave: WantWave<LANES>,
 }
 
 fn rewind(
-    b: &Brain, shots: &[Shot], slow: &[Lanes], set: &Setup, seconds: f32, aim: &Aim, p: &Plan,
+    b: &Brain, shots: &[Shot], track: &[Track], set: &Setup, seconds: f32, aim: &Aim, p: &Plan,
     slopes: &mut Slopes<LANES>,
 ) {
-    let steps = slow.len();
+    let steps = track.len();
     let first = first_scored(steps);
     let z = [0.0f32; LANES];
     let d = &set.dish;
@@ -335,19 +371,20 @@ fn rewind(
     let effort = aim.price[TERMS - 1] / (LANES as f32 * seconds);
     let mut mind = Want::<LANES>::default();
     let mut body = body::Want { angle: [z; LINKS], center: [z; 2] };
-    let mut rest = Rest { used_to: [z; 3], oxygen_was: z, slow: z };
+    let mut rest = Rest { used_to: [z; 3], oxygen_was: z, slow: z, drift: z, wave: WantWave::new() };
     for k in (0..steps).rev() {
         let (was, now) = (&shots[k], &shots[k + 1]);
         let t = k as f32 * DT;
         let mut bend = [z; JOINTS];
+        let mut before = [z; JOINTS];
+        let mut way = [z; PARTS];
         if k >= first {
             for l in 0..LANES {
-                let v = slow[k][l];
+                let v = track[k].slow[l];
                 let mut want = p.pace[l] * v.signum();
                 if v.abs() < CRUISE && !reacting(set, t, l) {
                     want += p.travel[l] * v.signum();
                 }
-                want -= p.back[l] * soft(v);
                 if TASKS[l] == Repellent {
                     want += if dose(set, now, l) > 0.15 { p.near[l] } else { p.clear[l] };
                 }
@@ -363,9 +400,16 @@ fn rewind(
                 for (i, &j) in WATCH.iter().enumerate() {
                     bend[j][l] += p.whole[i][1][l] * (now.curvature[j][l] - p.whole[i][0][l]);
                 }
-                let c = &|k: usize| shots[k].curvature[12][l];
-                let ahead = if k + 1 < steps { c(k + 2) - c(k + 1) } else { 0.0 };
-                bend[12][l] += p.fast[l] * (c(k + 1) - c(k) - ahead) + p.wide[l] * (c(k + 1) - p.whole[2][0][l]);
+                let going = if track[k].drift[l] < 0.0 { -1.0 } else { 1.0 };
+                let (along_drift, along_wave) = track[k].soft_backing(l);
+                rest.drift[l] += p.back[l] * along_drift;
+                for w in &mut way {
+                    w[l] = p.wave[l] * going + p.back[l] * along_wave / PARTS as f32;
+                }
+                let [x, y]: [f32; 2] = std::array::from_fn(|i| now.curvature[QUARTER[i]][l] - p.rest_bend[i][l]);
+                let ahead = if track[k].wave.overall(l) < 0.0 { -1.0 } else { 1.0 } * p.phase[l] / (x * x + y * y + 1.0);
+                bend[QUARTER[0]][l] -= ahead * y;
+                bend[QUARTER[1]][l] += ahead * x;
                 for j in 0..JOINTS {
                     bend[j][l] += p.kink[j][l];
                 }
@@ -399,34 +443,34 @@ fn rewind(
                 }
             }
         }
-        let speed: Lanes = map(|l| DT / 0.5 * rest.slow[l]);
+        let speed: Lanes = map(|l| DT / 0.5 * rest.slow[l] + DT / 1.5 * rest.drift[l]);
         for l in 0..LANES {
             rest.slow[l] *= 1.0 - DT / 0.5;
+            rest.drift[l] *= 1.0 - DT / 1.5;
         }
+        rest.wave.way(&track[k].wave, &way);
+        rest.wave.back(&was.curvature, &now.curvature, 1.0 - DT / 1.0, &mut bend, &mut before);
 
-        let m = &now.muscle;
         let mut tug = [z; JOINTS];
-        let mut before = [z; JOINTS];
         for j in 0..JOINTS {
             let e = effort * stiff[j] * LINK * LINK * MAX_CURVATURE;
             for l in 0..LANES {
-                let ventral = if j < 23 { 0.5 * (m[48 + j][l] + m[71 + j][l]) } else { m[71 + j][l] };
-                let pull = 0.5 * (m[j][l] + m[24 + j][l]) - ventral;
+                let pull = now.pull[j][l];
                 let moved = now.curvature[j][l] - was.curvature[j][l];
                 let on = if pull * moved > 0.0 { e * aim.say[l] } else { 0.0 };
                 tug[j][l] = on * moved;
                 bend[j][l] += on * pull;
-                before[j][l] = -on * pull;
+                before[j][l] -= on * pull;
             }
         }
         unbend(&bend, &mut body.angle);
-        let pull = body::back(&was.pose(), &now.pose(), &d.drag, &stiff, DT, &mut body, &speed);
+        let (pull, tension) = body::back(&was.pose(), &now.pose(), &now.tension, &d.drag, &stiff, DT, &mut body, &speed);
         for j in 0..JOINTS {
             for l in 0..LANES {
                 tug[j][l] += pull[j][l];
             }
         }
-        mind.pull(&tug);
+        mind.pull(&tug, &tension);
         let (senses, felt) = mind.back(
             b, &was.view(), &now.view(), &now.senses, &was.curvature, &mut was.noise.clone(), k as u32, slopes,
         );
@@ -450,6 +494,7 @@ fn unbend(bend: &[Lanes; JOINTS], angle: &mut [Lanes; LINKS]) {
     }
 }
 
+/// Shape and brain fade. Heading does not.
 fn fade(keep: f32, mind: &mut Want<LANES>, body: &mut body::Want<LANES>) {
     mind.level.iter_mut().flatten().for_each(|x| *x *= keep);
     mind.muscle.iter_mut().flatten().for_each(|x| *x *= keep);
@@ -526,14 +571,14 @@ fn sense_back(
             let r = (dx * dx + dy * dy).sqrt().max(1e-6);
             let inside = 0.5 - (r - lawn.radius[l]) / crate::dish::EDGE;
             let ramp = if (0.0..1.0).contains(&inside) { -lawn.density[l] / crate::dish::EDGE } else { 0.0 };
-            (dx / r, dy / r, r > lawn.radius[l], ramp)
+            (dx / r, dy / r, r > lawn.radius[l], ramp, 1.0 / crate::dish::SMELL_REACH + 0.5 / r)
         };
-        let (ux, uy, outside, ramp) = edge(x[l], y[l]);
-        let g = meal * ramp + if outside { -field[1] * now[1][l] / crate::dish::SMELL_REACH } else { 0.0 };
+        let (ux, uy, outside, ramp, fall) = edge(x[l], y[l]);
+        let g = meal * ramp + if outside { -field[1] * now[1][l] * fall } else { 0.0 };
         head[0][l] += g * ux;
         head[1][l] += g * uy;
         let (cx, cy) = (was.center[0][l], was.center[1][l]);
-        let (ux, uy, _, ramp) = edge(cx, cy);
+        let (ux, uy, _, ramp, _) = edge(cx, cy);
         let g = got(Sense::Lawn, 0.0) * ramp;
         body.center[0][l] += g * ux;
         body.center[1][l] += g * uy;

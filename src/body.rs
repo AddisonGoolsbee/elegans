@@ -9,12 +9,18 @@ pub const LINKS: usize = 25;
 pub const JOINTS: usize = LINKS - 1;
 pub const LINK: f32 = 1.0 / LINKS as f32;
 
-/// Fang-Yen et al. 2010: 9.5e-14 N m^2, and an upper bound of 5e-16 N m^2 s.
+/// Bending stiffness inside the wide published range, 7.5e-16 to 2.6e-12 N m^2, and body viscosity
+/// of 5e-16 N m^2 s, both as collected in Johnson, Lewis & Guy, arXiv 2006.10122.
 const STIFFNESS: f32 = 0.095;
 const VISCOSITY: f32 = 5e-4;
 /// Curvature a fully contracted side settles at, per mm.
 pub const MAX_CURVATURE: f32 = 14.0;
+/// Bending rate at which muscle can pull no harder, per mm per s: six muscle lengths a second. A guess,
+/// but swimming already needs about three.
+const FASTEST: f32 = 150.0;
 pub const RADIUS: f32 = 0.04;
+/// Links this far apart along the body can touch.
+const APART: usize = 6;
 const WALL_STIFFNESS: f32 = 10_000.0;
 
 /// Drag per mm of body, along and across it.
@@ -42,6 +48,8 @@ pub struct Body<const L: usize> {
     /// How hard each link is pressed into the wall.
     pub contact: [F<L>; LINKS],
     stiffness: [f32; JOINTS],
+    /// Force on each link from touching another part of the body.
+    touch: [[F<L>; 2]; LINKS],
 }
 
 pub fn thickness(s: f32) -> f32 {
@@ -66,6 +74,7 @@ impl<const L: usize> Body<L> {
             center: [[0.0; L]; 2],
             contact: [[0.0; L]; LINKS],
             stiffness: joint_stiffness(),
+            touch: [[[0.0; L]; 2]; LINKS],
         };
         b.trig();
         b.center = b.find_center();
@@ -107,14 +116,40 @@ impl<const L: usize> Body<L> {
         [x, y]
     }
 
-    /// `pull` is dorsal minus ventral muscle activation at each joint, -1 to 1.
+    /// Pushes apart links that overlap, which only a body curled back on itself can have.
+    fn touch_self(&mut self, front: &[[F<L>; 2]; LINKS], drag: &F<L>, dt: f32) {
+        let curled = (0..L).any(|l| {
+            let a = self.angle.iter().map(|a| a[l]);
+            a.clone().fold(f32::MIN, f32::max) - a.fold(f32::MAX, f32::min) > 2.5
+        });
+        self.touch = [[[0.0; L]; 2]; LINKS];
+        if !curled {
+            return;
+        }
+        for i in 0..LINKS {
+            for j in i + APART..LINKS {
+                for l in 0..L {
+                    let (x, y) = (front[i][0][l] - front[j][0][l], front[i][1][l] - front[j][1][l]);
+                    let far = (x * x + y * y).sqrt().max(1e-4);
+                    let deep = (2.0 * RADIUS - far).max(0.0);
+                    let push = 0.3 * drag[l] * LINK / dt * deep / far;
+                    self.touch[i][0][l] += push * x;
+                    self.touch[i][1][l] += push * y;
+                    self.touch[j][0][l] -= push * x;
+                    self.touch[j][1][l] -= push * y;
+                }
+            }
+        }
+    }
+
+    /// `pull` is dorsal minus ventral muscle activation at each joint, -1 to 1. `tension` is their
+    /// mean, which sets how much force is lost to fast bending.
     ///
     /// The balance is the minimum of a quadratic in the link velocities. Sweeping from the tail,
     /// `m` and `f` hold the least cost of everything behind a link as a function of the velocity
     /// (x, y, spin) of its front end, so each joint is eliminated once.
     #[inline(always)]
-    pub fn step(&mut self, pull: &[F<L>; JOINTS], drag: &[F<L>; 2], wall: f32, dt: f32) {
-        let k = &self.stiffness;
+    pub fn step(&mut self, pull: &[F<L>; JOINTS], tension: &[F<L>; JOINTS], drag: &[F<L>; 2], wall: f32, dt: f32) {
         let (c, s) = (&self.cos, &self.sin);
         let mut front = [self.head; LINKS];
         for i in 1..LINKS {
@@ -123,6 +158,8 @@ impl<const L: usize> Body<L> {
                 front[i][1][l] = front[i - 1][1][l] - LINK * s[i - 1][l];
             }
         }
+        self.touch_self(&front, &drag[1], dt);
+        let (k, c, s) = (&self.stiffness, &self.cos, &self.sin);
         // Symmetric 3x3 as xx, xy, yy, xw, yw, ww.
         let mut m = [[0.0f32; L]; 6];
         let mut f = [[0.0f32; L]; 3];
@@ -132,8 +169,8 @@ impl<const L: usize> Body<L> {
         const WALL: f32 = WALL_STIFFNESS * LINK;
         for i in (0..LINKS).rev() {
             if i < JOINTS {
-                let hold = k[i] * (VISCOSITY / STIFFNESS + dt);
                 for l in 0..L {
+                    let hold = k[i] * (VISCOSITY / STIFFNESS + dt + MAX_CURVATURE / FASTEST * tension[i][l]);
                     let [xx, xy, yy, xw, yw, ww] = [m[0][l], m[1][l], m[2][l], m[3][l], m[4][l], m[5][l]];
                     let inv = 1.0 / (hold + ww);
                     let torque = k[i] * LINK * (MAX_CURVATURE * pull[i][l] - self.curvature[i][l]) - f[2][l];
@@ -170,7 +207,8 @@ impl<const L: usize> Body<L> {
                 let xx = n - (n - a) * ci * ci + on * ux * ux;
                 let xy = -(n - a) * ci * si + on * ux * uy;
                 let yy = n - (n - a) * si * si + on * uy * uy;
-                let (px, py) = (-WALL * deep * ux, -WALL * deep * uy);
+                let [tx, ty] = [self.touch[i][0][l], self.touch[i][1][l]];
+                let (px, py) = (tx - WALL * deep * ux, ty - WALL * deep * uy);
                 let (nx, ny) = (-HALF * si, HALF * ci);
                 let (gx, gy) = (ma(xx, nx, xy * ny), ma(xy, nx, yy * ny));
                 m[0][l] += xx;
@@ -239,5 +277,52 @@ impl<const L: usize> Body<L> {
             let (dx, dy) = (self.center[0][l] - was[0][l], self.center[1][l] - was[1][l]);
             self.speed[l] = (dx * ax[l] + dy * ay[l]) / (n * dt);
         }
+    }
+}
+
+pub const PARTS: usize = 3;
+
+/// Which way bends travel along the front, middle and rear of the body. A traveling wave has slope
+/// and rate of change locked together, a rocking body does not.
+#[derive(Clone, Copy)]
+pub struct Wave<const L: usize> {
+    push: [F<L>; PARTS],
+    slope: [F<L>; PARTS],
+    rate: [F<L>; PARTS],
+}
+
+impl<const L: usize> Wave<L> {
+    pub fn new() -> Self {
+        Self { push: [[0.0; L]; PARTS], slope: [[0.0; L]; PARTS], rate: [[0.0; L]; PARTS] }
+    }
+
+    /// `keep` is how much of the past stays: 1 to sum everything, less for a running view.
+    pub fn watch(&mut self, before: &[F<L>; JOINTS], now: &[F<L>; JOINTS], keep: f32) {
+        for p in 0..PARTS {
+            for l in 0..L {
+                self.push[p][l] *= keep;
+                self.slope[p][l] *= keep;
+                self.rate[p][l] *= keep;
+            }
+        }
+        for j in 1..JOINTS - 1 {
+            let p = (j - 1) * PARTS / (JOINTS - 2);
+            for l in 0..L {
+                let slope = now[j + 1][l] - now[j - 1][l];
+                let rate = 100.0 * (now[j][l] - before[j][l]);
+                self.push[p][l] -= slope * rate;
+                self.slope[p][l] += slope * slope;
+                self.rate[p][l] += rate * rate;
+            }
+        }
+    }
+
+    /// 1 for a clean head-to-tail wave, 0 for rocking, -1 for tail-to-head.
+    pub fn way(&self, part: usize, l: usize) -> f32 {
+        self.push[part][l] / (self.slope[part][l] * self.rate[part][l] + 1e-6).sqrt()
+    }
+
+    pub fn overall(&self, l: usize) -> f32 {
+        (0..PARTS).map(|p| self.way(p, l)).sum::<f32>() / PARTS as f32
     }
 }

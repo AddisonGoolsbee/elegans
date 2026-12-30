@@ -10,7 +10,7 @@ fn run<const L: usize>(b: &Brain) {
     let per = t.elapsed().as_secs_f64() / n as f64;
     let pull = [[0.1; L]; JOINTS];
     let t = Instant::now();
-    for _ in 0..n { w.body.step(&pull, &d.drag, d.wall, 0.01); }
+    for _ in 0..n { w.body.step(&pull, &[[0.2; L]; 24], &d.drag, d.wall, 0.01); }
     let body = t.elapsed().as_secs_f64() / n as f64;
     println!("{L} lanes: {:.2} us per worm-step (body {:.2}), {:.0}x real time per core", per * 1e6 / L as f64, body * 1e6 / L as f64, L as f64 * 0.01 / per);
 }

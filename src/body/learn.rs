@@ -22,7 +22,7 @@ const HALF: f32 = 0.5 * LINK;
 /// The same elimination as `Body::step`.
 #[inline(always)]
 fn balance<const L: usize>(
-    p: &Pose<L>, drag: &[F<L>; 2], hold: &[f32; JOINTS], push: &[F<L>; 2], twist: &[F<L>; LINKS],
+    p: &Pose<L>, drag: &[F<L>; 2], hold: &[F<L>; JOINTS], push: &[F<L>; 2], twist: &[F<L>; LINKS],
 ) -> ([F<L>; LINKS], [F<L>; 2]) {
     let mut m = [[0.0f32; L]; 6];
     let mut f = [[0.0f32; L]; 3];
@@ -31,7 +31,8 @@ fn balance<const L: usize>(
         for l in 0..L {
             let (c, s) = (p.cos[i][l], p.sin[i][l]);
             if i < JOINTS {
-                let inv = 1.0 / (hold[i] + m[5][l]);
+                let hold = hold[i][l];
+                let inv = 1.0 / (hold + m[5][l]);
                 let (rx, ry, rw, rt) = (m[3][l] * inv, m[4][l] * inv, m[5][l] * inv, -f[2][l] * inv);
                 rule[i][0][l] = rx;
                 rule[i][1][l] = ry;
@@ -39,7 +40,7 @@ fn balance<const L: usize>(
                 rule[i][3][l] = rt;
                 let (xx, xy, yy) = (m[0][l] - m[3][l] * rx, m[1][l] - m[3][l] * ry, m[2][l] - m[4][l] * ry);
                 let (fx, fy, fw) = (f[0][l] + m[3][l] * rt, f[1][l] + m[4][l] * rt, f[2][l] + m[5][l] * rt);
-                let (xw, yw, ww) = (hold[i] * rx, hold[i] * ry, hold[i] * rw);
+                let (xw, yw, ww) = (hold * rx, hold * ry, hold * rw);
                 let (nx, ny) = (-LINK * s, LINK * c);
                 let (gx, gy) = (xx * nx + xy * ny, xy * nx + yy * ny);
                 m[0][l] = xx;
@@ -120,11 +121,12 @@ fn middles<const L: usize>(p: &Pose<L>, spin: &[F<L>; LINKS], v: &[F<L>; 2], of_
     out
 }
 
-/// Turns `want` from after the step to before it, and returns the loss's slope along each pull.
+/// Turns `want` from after the step to before it, and returns the loss's slope along each pull and
+/// tension. A body touching itself is taken as given.
 #[inline(always)]
 pub fn back<const L: usize>(
-    was: &Pose<L>, now: &Pose<L>, drag: &[F<L>; 2], k: &[f32; JOINTS], dt: f32, want: &mut Want<L>, want_speed: &F<L>,
-) -> [F<L>; JOINTS] {
+    was: &Pose<L>, now: &Pose<L>, tension: &[F<L>; JOINTS], drag: &[F<L>; 2], k: &[f32; JOINTS], dt: f32, want: &mut Want<L>, want_speed: &F<L>,
+) -> ([F<L>; JOINTS], [F<L>; JOINTS]) {
     let mut spin = [[0.0f32; L]; LINKS];
     for i in 0..LINKS {
         spin[i] = map(|l| (now.angle[i][l] - was.angle[i][l]) / dt);
@@ -155,15 +157,18 @@ pub fn back<const L: usize>(
         }
     }
 
-    let hold = k.map(|k| k * (VISCOSITY / STIFFNESS + dt));
+    let hold: [F<L>; JOINTS] =
+        std::array::from_fn(|j| map(|l| k[j] * (VISCOSITY / STIFFNESS + dt + MAX_CURVATURE / FASTEST * tension[j][l])));
     let (back_spin, back_v) = balance(was, drag, &hold, &push, &twist);
     let back_u = middles(was, &back_spin, &back_v, false);
 
     let mut pull = [[0.0f32; L]; JOINTS];
+    let mut tense = [[0.0f32; L]; JOINTS];
     for j in 0..JOINTS {
         for l in 0..L {
             let q = back_spin[j][l] - back_spin[j + 1][l];
             pull[j][l] = q * k[j] * LINK * MAX_CURVATURE;
+            tense[j][l] = -q * (spin[j][l] - spin[j + 1][l]) * k[j] * MAX_CURVATURE / FASTEST;
             want.angle[j][l] -= k[j] * q;
             want.angle[j + 1][l] += k[j] * q;
         }
@@ -190,5 +195,55 @@ pub fn back<const L: usize>(
             g[1][l] += gy;
         }
     }
-    pull
+    (pull, tense)
+}
+
+/// How the loss changes with the running sums of a `Wave`.
+pub struct WantWave<const L: usize>(Wave<L>);
+
+impl<const L: usize> WantWave<L> {
+    pub fn new() -> Self {
+        Self(Wave::new())
+    }
+
+    /// The loss changes by `want` per unit of `Wave::way` in each part.
+    pub fn way(&mut self, w: &Wave<L>, want: &[F<L>; PARTS]) {
+        for p in 0..PARTS {
+            for l in 0..L {
+                let (s, r) = (w.slope[p][l], w.rate[p][l]);
+                let size = (s * r + 1e-6).sqrt();
+                let (g, way) = (want[p][l] / size, w.push[p][l] / size);
+                self.0.push[p][l] += g;
+                self.0.slope[p][l] -= 0.5 * g * way * r / size;
+                self.0.rate[p][l] -= 0.5 * g * way * s / size;
+            }
+        }
+    }
+
+    /// `Wave::watch` backwards. Adds to what the loss wants of the curvature now and before.
+    pub fn back(
+        &mut self, before: &[F<L>; JOINTS], now: &[F<L>; JOINTS], keep: f32, want_now: &mut [F<L>; JOINTS],
+        want_before: &mut [F<L>; JOINTS],
+    ) {
+        for j in 1..JOINTS - 1 {
+            let p = (j - 1) * PARTS / (JOINTS - 2);
+            for l in 0..L {
+                let slope = now[j + 1][l] - now[j - 1][l];
+                let rate = 100.0 * (now[j][l] - before[j][l]);
+                let s = 2.0 * self.0.slope[p][l] * slope - self.0.push[p][l] * rate;
+                let r = 100.0 * (2.0 * self.0.rate[p][l] * rate - self.0.push[p][l] * slope);
+                want_now[j + 1][l] += s;
+                want_now[j - 1][l] -= s;
+                want_now[j][l] += r;
+                want_before[j][l] -= r;
+            }
+        }
+        for p in 0..PARTS {
+            for l in 0..L {
+                self.0.push[p][l] *= keep;
+                self.0.slope[p][l] *= keep;
+                self.0.rate[p][l] *= keep;
+            }
+        }
+    }
 }

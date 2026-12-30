@@ -1,5 +1,5 @@
 //! One minute in 16 dishes: what a genome is scored on.
-use crate::body::{AGAR, JOINTS, LINK, LINKS, MAX_CURVATURE, WATER, joint_stiffness};
+use crate::body::{AGAR, JOINTS, LINKS, PARTS, WATER, Wave};
 use crate::brain::{Brain, DT};
 use crate::dish::{Blob, Dish, PLATE};
 use crate::lanes::{F, map};
@@ -30,7 +30,7 @@ pub const TASKS: [Task; LANES] = [
     Salt, Salt, Salt, Food, Food, Food, Graze, Graze, Repellent, Repellent, Heat, Heat, Touch, Touch, Bare, Bare,
 ];
 
-pub const TERMS: usize = 14;
+pub const TERMS: usize = 15;
 /// What a nanojoule per second of muscle work costs in score.
 const WORK_PRICE: f32 = 0.08;
 /// Roberts et al. 2016, controls: 0.26 to 0.36 strides a second on bare agar.
@@ -51,8 +51,10 @@ pub struct Score {
     pub graze: f32,
     /// Closeness to the measured stride rate, 0 is exact.
     pub rhythm: f32,
-    /// Share of the body that takes part in the bending.
+    /// How much the least active part of the body bends.
     pub whole: f32,
+    /// Whether bends travel along the body the way that drives its motion, 1 is a clean wave.
+    pub wave: f32,
     /// 0 for a worm that neither circles nor holds a fixed bend, negative otherwise.
     pub straight: f32,
     /// Mechanical work by the muscles, nJ/s.
@@ -61,7 +63,7 @@ pub struct Score {
 
 impl Score {
     pub fn total(&self, seeking: f32) -> f32 {
-        2.0 * self.crawl + 0.6 * self.rhythm + 1.0 * self.whole + self.straight - WORK_PRICE * self.work
+        2.0 * self.crawl + 0.6 * self.rhythm + self.whole + self.wave + self.straight - WORK_PRICE * self.work
             + seeking
                 * (1.5 * self.salt
                     + 2.0 * self.food
@@ -75,19 +77,19 @@ impl Score {
     }
 
     pub fn names() -> [&'static str; TERMS] {
-        ["crawl", "salt", "food", "repellent", "heat", "front", "back", "pump", "wander", "graze", "rhythm", "whole", "straight", "work"]
+        ["crawl", "salt", "food", "repellent", "heat", "front", "back", "pump", "wander", "graze", "rhythm", "whole", "wave", "straight", "work"]
     }
 
     pub fn values(&self) -> [f32; TERMS] {
         [
             self.crawl, self.salt, self.food, self.repellent, self.heat, self.front, self.back, self.pump,
-            self.wander, self.graze, self.rhythm, self.whole, self.straight, self.work,
+            self.wander, self.graze, self.rhythm, self.whole, self.wave, self.straight, self.work,
         ]
     }
 
     pub fn from_values(v: [f32; TERMS]) -> Self {
-        let [crawl, salt, food, repellent, heat, front, back, pump, wander, graze, rhythm, whole, straight, work] = v;
-        Self { crawl, salt, food, repellent, heat, front, back, pump, wander, graze, rhythm, whole, straight, work }
+        let [crawl, salt, food, repellent, heat, front, back, pump, wander, graze, rhythm, whole, wave, straight, work] = v;
+        Self { crawl, salt, food, repellent, heat, front, back, pump, wander, graze, rhythm, whole, wave, straight, work }
     }
 }
 
@@ -126,6 +128,10 @@ pub fn setup(seed: u32) -> Setup {
         b.tight[l] = 1.0 / (2.0 * sigma * sigma);
     };
     for l in 0..LANES {
+        // Plates differ: wetter or drier, softer or firmer.
+        let grip = u(-0.5, 0.5).exp();
+        dish.drag[0][l] *= grip;
+        dish.drag[1][l] *= grip * u(0.75, 1.25);
         heading[l] = u(0.0, TAU);
         let away = u(0.0, TAU);
         match TASKS[l] {
@@ -185,11 +191,13 @@ pub fn live(b: &Brain, set: &Setup, seconds: f32) -> Score {
     let mut jolt = [[(0.0f32, 0.0f32); LANES]; 2];
     let mut near = [(0.0f32, 0.0f32); LANES];
     let mut clear = [(0.0f32, 0.0f32); LANES];
+    let mut way = 0.0f32;
+    let mut recent = Wave::<LANES>::new();
+    let mut drift = [0.0f32; LANES];
     let mut turned = [0.0f32; LANES];
     let mut facing = [f32::NAN; LANES];
     let mut kink = [[0.0f32; LANES]; JOINTS];
     let mut work = 0.0;
-    let stiff = joint_stiffness();
     let mut strides = [0.0f32; LANES];
     let mut bent = [false; LANES];
     let mut lean = [0.0f32; LANES];
@@ -203,18 +211,18 @@ pub fn live(b: &Brain, set: &Setup, seconds: f32) -> Score {
         }
         let before = w.body.curvature;
         w.step(b, d);
-        let pull = w.mind.pull();
-        for j in 0..JOINTS {
-            let k = stiff[j] * LINK * LINK * MAX_CURVATURE;
-            for l in 0..LANES {
-                work += (k * pull[j][l] * (w.body.curvature[j][l] - before[j][l])).max(0.0);
-            }
-        }
+        work += w.work.iter().sum::<f32>() * DT;
         for l in 0..LANES {
             slow[l] += DT / 0.5 * (w.body.speed[l] - slow[l]);
+            drift[l] += DT / 1.5 * (w.body.speed[l] - drift[l]);
         }
+        recent.watch(&before, &w.body.curvature, 1.0 - DT / 1.0);
         if t < SETTLE {
             continue;
+        }
+        for l in 0..LANES {
+            let going = if drift[l] < 0.0 { -1.0 } else { 1.0 };
+            way += going * (0..PARTS).map(|p| recent.way(p, l)).sum::<f32>();
         }
         let [cx, cy] = &w.body.center;
         for (n, &j) in watch.iter().enumerate() {
@@ -255,7 +263,8 @@ pub fn live(b: &Brain, set: &Setup, seconds: f32) -> Score {
             if !reacting {
                 travel[l] += slow[l].abs().min(CRUISE);
             }
-            if slow[l] < -0.05 {
+            // Backing up means the wave itself runs tail to head. Rocking does not count.
+            if drift[l] < -0.03 && recent.overall(l) < -0.3 {
                 back_time[l] += 1.0;
             }
             pace[l] += slow[l].abs();
@@ -338,14 +347,19 @@ pub fn live(b: &Brain, set: &Setup, seconds: f32) -> Score {
             .map(|l| -((strides[l] / (steps * DT)).max(0.03) / STRIDE).ln().abs().min(2.0))
             .sum::<f32>()
             / crawling.count() as f32,
-        whole: (0..4 * LANES)
-            .map(|i| {
-                let (n, l) = (i / LANES, i % LANES);
-                let mean = bend[n][l] / steps;
-                ((bend2[n][l] / steps - mean * mean).max(0.0).sqrt() / 5.0).min(1.0)
+        // The stiffest region decides, so a frozen head can't hide behind a lively tail.
+        whole: (0..LANES)
+            .map(|l| {
+                (0..4)
+                    .map(|n| {
+                        let mean = bend[n][l] / steps;
+                        ((bend2[n][l] / steps - mean * mean).max(0.0).sqrt() / 5.0).min(1.0)
+                    })
+                    .fold(1.0, f32::min)
             })
             .sum::<f32>()
-            / (4 * LANES) as f32,
+            / LANES as f32,
+        wave: way / LANES as f32 / (steps * PARTS as f32),
         straight: (0..LANES)
             .filter(|&l| matches!(TASKS[l], Touch | Bare | Graze))
             .map(|l| {
@@ -354,7 +368,7 @@ pub fn live(b: &Brain, set: &Setup, seconds: f32) -> Score {
             })
             .sum::<f32>()
             / 6.0
-            - 0.3 * (0..JOINTS * LANES).map(|i| (kink[i / LANES][i % LANES] / steps).abs() / 5.0).sum::<f32>()
+            - (0..JOINTS * LANES).map(|i| (kink[i / LANES][i % LANES] / steps).abs() / 5.0).sum::<f32>()
                 / (JOINTS * LANES) as f32,
         work: work / (LANES as f32 * seconds),
     }
