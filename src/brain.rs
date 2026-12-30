@@ -1,0 +1,547 @@
+//! All 302 neurons with their published wiring. Evolution sets strengths, never connections.
+use crate::body::JOINTS;
+use crate::lanes::{F, Noise, ma, map, release};
+use serde::Deserialize;
+use std::collections::HashMap;
+
+pub const NEURONS: usize = 302;
+/// Neuron arrays are padded to a power of two so a masked index never needs a bounds check.
+const SLOTS: usize = 512;
+pub const MUSCLES: usize = 95;
+pub const DT: f32 = 0.01;
+
+/// Total input a neuron gets from all its synapses at strength 1.
+const DRIVE: f32 = 6.0;
+const COUPLING: f32 = 1.0;
+/// Gives an isolated neuron a standard deviation of about 0.2.
+const NOISE: f32 = 0.5;
+const MUSCLE_DRIVE: f32 = 3.0;
+const MUSCLE_TONE: f32 = 0.3;
+const MUSCLE_TAU: f32 = 0.1;
+const AMINE_TAU: f32 = 2.0;
+
+#[derive(Deserialize)]
+struct Data {
+    neurons: Vec<Neuron>,
+    muscles: Vec<String>,
+    chemical: Vec<(usize, usize, f32, f32)>,
+    gap: Vec<(usize, usize, f32)>,
+    neuromuscular: Vec<(usize, usize, f32, f32)>,
+    organs: Vec<(usize, String, f32)>,
+    amines: Vec<Amine>,
+}
+
+#[derive(Deserialize, Clone)]
+pub struct Neuron {
+    pub name: String,
+    pub class: String,
+    pub transmitter: String,
+    pub kind: String,
+    pub row: Option<f32>,
+}
+
+#[derive(Deserialize)]
+struct Amine {
+    amine: String,
+    receptor: String,
+    from: Vec<usize>,
+    to: Vec<usize>,
+}
+
+/// What the world can tell the worm, and which neurons it tells.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(usize)]
+pub enum Sense {
+    SaltUp,
+    SaltDown,
+    OdorUp,
+    OdorDown,
+    FoodSmell,
+    Repellent,
+    TailRepellent,
+    Warming,
+    Oxygen,
+    OxygenDrop,
+    Nose,
+    FrontTouch,
+    BackTouch,
+    Lawn,
+    Swallow,
+    Stretch,
+    GutClock,
+}
+pub const SENSES: usize = 17;
+
+const RECEPTORS: [(Sense, &[&str]); SENSES] = [
+    (Sense::SaltUp, &["ASEL"]),
+    (Sense::SaltDown, &["ASER"]),
+    (Sense::OdorUp, &["AWAL", "AWAR"]),
+    (Sense::OdorDown, &["AWCL", "AWCR"]),
+    (Sense::FoodSmell, &["ASIL", "ASIR", "ASJL", "ASJR", "ASKL", "ASKR", "ASGL", "ASGR", "ADFL", "ADFR"]),
+    (Sense::Repellent, &["ASHL", "ASHR", "ADLL", "ADLR", "AWBL", "AWBR"]),
+    (Sense::TailRepellent, &["PHAL", "PHAR", "PHBL", "PHBR"]),
+    (Sense::Warming, &["AFDL", "AFDR"]),
+    (Sense::Oxygen, &["URXL", "URXR", "AQR", "PQR"]),
+    (Sense::OxygenDrop, &["BAGL", "BAGR"]),
+    (
+        Sense::Nose,
+        &[
+            "FLPL", "FLPR", "OLQDL", "OLQDR", "OLQVL", "OLQVR", "IL1L", "IL1R", "IL1DL", "IL1DR", "IL1VL",
+            "IL1VR", "ASHL", "ASHR",
+        ],
+    ),
+    (Sense::FrontTouch, &["ALML", "ALMR", "AVM"]),
+    (Sense::BackTouch, &["PLML", "PLMR"]),
+    (Sense::Lawn, &["CEPDL", "CEPDR", "CEPVL", "CEPVR", "ADEL", "ADER", "PDEL", "PDER"]),
+    (Sense::Swallow, &["NSML", "NSMR"]),
+    (Sense::Stretch, &["DVA", "PVDL", "PVDR"]),
+    (Sense::GutClock, &["AVL", "DVB"]),
+];
+
+/// Motor neurons that feel the body bend: dorsal and ventral name prefixes, joints they feel
+/// relative to their own row, starting gain.
+const FEEL: [(&str, &str, Reach, f32); 7] = [
+    ("DB", "VB", Reach::Ahead, 3.0),
+    ("DA", "VA", Reach::Behind, 3.0),
+    ("AS", "-", Reach::Behind, 1.0),
+    ("SMDD", "SMDV", Reach::Head, -3.0),
+    ("RMDD", "RMDV", Reach::Head, -3.0),
+    ("SMBD", "SMBV", Reach::Head, -1.0),
+    ("RMED", "RMEV", Reach::Head, 0.0),
+];
+
+#[derive(Clone, Copy)]
+enum Reach {
+    Ahead,
+    Behind,
+    Head,
+}
+const REACH: f32 = 6.0;
+
+/// Known action of each amine receptor.
+fn receptor_sign(r: &str) -> f32 {
+    match r {
+        "dop-1" | "dop-4" | "ser-1" | "ser-5" | "ser-7" | "ser-3" | "ser-6" => 1.0,
+        "dop-2" | "dop-3" | "lgc-53" | "mod-1" | "ser-4" | "lgc-55" | "ser-2" | "tyra-2" | "tyra-3" | "octr-1" => -1.0,
+        _ => panic!("no sign for {r}"),
+    }
+}
+
+const AMINES: [&str; 4] = ["dopamine", "serotonin", "tyramine", "octopamine"];
+pub const ORGANS: [&str; 3] = ["pharynx", "vulva", "gut"];
+
+/// The fixed anatomy, plus where each adjustable number lives in the genome.
+pub struct Anatomy {
+    pub neurons: Vec<Neuron>,
+    pub muscles: Vec<String>,
+    data: Data,
+    class: Vec<usize>,
+    pub classes: Vec<String>,
+    pair: Vec<usize>,
+    gap_pair: Vec<usize>,
+    share: Vec<f32>,
+    gap_share: Vec<f32>,
+    muscle_share: Vec<f32>,
+    pub at: Offsets,
+    pub start: Vec<f32>,
+    pub scale: Vec<f32>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Offsets {
+    pub synapse: usize,
+    pub gap: usize,
+    pub muscle: usize,
+    pub organ: usize,
+    pub organ_bias: usize,
+    pub bias: usize,
+    pub tau: usize,
+    pub hold: usize,
+    pub amine: usize,
+    pub sense: usize,
+    pub feel: usize,
+    pub adapt: usize,
+    pub len: usize,
+}
+
+fn number<K: std::hash::Hash + Eq>(keys: impl Iterator<Item = K>) -> (Vec<usize>, usize) {
+    let mut seen = HashMap::new();
+    let ids = keys
+        .map(|k| {
+            let n = seen.len();
+            *seen.entry(k).or_insert(n)
+        })
+        .collect();
+    (ids, seen.len())
+}
+
+impl Default for Anatomy {
+    fn default() -> Self {
+        Self::load()
+    }
+}
+
+impl Anatomy {
+    pub fn load() -> Self {
+        let mut data: Data = serde_json::from_str(include_str!("../data/brain.json")).unwrap();
+        // Grouped by receiver, so each neuron's inputs are read in one run.
+        data.chemical.sort_by_key(|e| (e.1, e.0));
+        let neurons = data.neurons.clone();
+        assert_eq!((neurons.len(), data.muscles.len()), (NEURONS, MUSCLES));
+        let (class, n_class) = number(neurons.iter().map(|n| n.class.clone()));
+        let mut classes = vec![String::new(); n_class];
+        for (n, &c) in neurons.iter().zip(&class) {
+            classes[c] = n.class.clone();
+        }
+        let (pair, pairs) = number(data.chemical.iter().map(|e| (class[e.0], class[e.1])));
+        let (gap_pair, gap_pairs) =
+            number(data.gap.iter().map(|e| (class[e.0].min(class[e.1]), class[e.0].max(class[e.1]))));
+
+        let mut total = [0.0f32; NEURONS];
+        data.chemical.iter().for_each(|e| total[e.1] += e.2);
+        let share: Vec<f32> = data.chemical.iter().map(|e| DRIVE * e.2 / total[e.1].max(20.0)).collect();
+        let mut gaps = [0.0f32; NEURONS];
+        data.gap.iter().for_each(|e| {
+            gaps[e.0] += e.2;
+            gaps[e.1] += e.2;
+        });
+        let gap_share = data.gap.iter().map(|e| COUPLING * e.2 / (gaps[e.0] * gaps[e.1]).sqrt().max(10.0)).collect();
+        let mut onto = [0.0f32; MUSCLES];
+        data.neuromuscular.iter().for_each(|e| onto[e.1] += e.2);
+        let muscle_share = data.neuromuscular.iter().map(|e| MUSCLE_DRIVE * e.2 / onto[e.1].max(1.0)).collect();
+
+        let mut n = 0;
+        let mut take = |k: usize| {
+            n += k;
+            n - k
+        };
+        let at = Offsets {
+            synapse: take(pairs),
+            gap: take(gap_pairs),
+            muscle: take(n_class),
+            organ: take(n_class * ORGANS.len()),
+            organ_bias: take(ORGANS.len()),
+            bias: take(n_class),
+            tau: take(n_class),
+            hold: take(n_class),
+            amine: take(data.amines.len()),
+            sense: take(SENSES),
+            feel: take(FEEL.len()),
+            adapt: take(3),
+            len: 0,
+        };
+        let at = Offsets { len: n, ..at };
+
+        let mut a = Self {
+            neurons,
+            muscles: data.muscles.clone(),
+            data,
+            class,
+            classes,
+            pair,
+            gap_pair,
+            share,
+            gap_share,
+            muscle_share,
+            at,
+            start: vec![0.0; at.len],
+            scale: vec![1.0; at.len],
+        };
+        a.set_start();
+        a
+    }
+
+    pub fn class_id(&self, name: &str) -> usize {
+        self.classes.iter().position(|c| c == name).unwrap_or_else(|| panic!("no class {name}"))
+    }
+
+    pub fn neuron(&self, name: &str) -> usize {
+        self.neurons.iter().position(|n| n.name == name).unwrap_or_else(|| panic!("no neuron {name}"))
+    }
+
+    /// Starting point for evolution: every neuron sits mid-range, stretch feedback in place.
+    fn set_start(&mut self) {
+        for (i, f) in FEEL.iter().enumerate() {
+            self.start[self.at.feel + i] = f.3;
+        }
+        for c in ["SMD", "RMD", "DB", "VB", "DA", "VA"] {
+            let c = self.class_id(c);
+            self.start[self.at.hold + c] = 3.0;
+        }
+        for (c, v) in [
+            ("SMD", 1.0), ("RMD", 1.0), ("DB", 1.0), ("VB", 1.0), ("DD", 0.0), ("VD", 0.0), ("DA", -1.0),
+            ("VA", -1.0), ("AS", -1.0), ("SAB", -2.0), ("SMB", -1.0), ("SIA", -2.0), ("SIB", -2.0), ("VC", -2.0),
+            ("RME", -1.0), ("SAA", -2.0), ("URA", -2.0), ("IL1", -2.0),
+        ] {
+            let c = self.class_id(c);
+            self.start[self.at.muscle + c] = v;
+        }
+        for (c, v) in [("AVB", 1.5), ("AVA", -1.5)] {
+            let c = self.class_id(c);
+            self.start[self.at.bias + c] = v;
+        }
+        self.start[self.at.adapt..self.at.adapt + 3].fill(0.0);
+        for (o, range, s) in [
+            (self.at.hold, self.classes.len(), 1.5),
+            (self.at.feel, FEEL.len(), 1.5),
+            (self.at.bias, self.classes.len(), 1.5),
+        ] {
+            self.scale[o..o + range].fill(s);
+        }
+    }
+
+    pub fn compile(&self, g: &[f32]) -> Brain {
+        assert_eq!(g.len(), self.at.len);
+        let at = self.at;
+        let grow = |v: f32| v.clamp(-4.0, 3.0).exp();
+        let mut b = Brain::default();
+        let mut expected = [0.0f32; NEURONS];
+        let mut post = 0;
+        b.input_start.push(0);
+        for (k, e) in self.data.chemical.iter().enumerate() {
+            while post < e.1 {
+                b.input_start.push(b.input.len() as u32);
+                post += 1;
+            }
+            let p = g[at.synapse + self.pair[k]];
+            let w = self.share[k] * if e.3 == 0.0 { p } else { e.3 * grow(p) };
+            expected[e.1] += 0.5 * self.share[k] * e.3;
+            b.input.push((e.0 as u32, w));
+        }
+        b.input_start.resize(NEURONS + 1, b.input.len() as u32);
+
+        let mut links = vec![vec![]; NEURONS];
+        for (k, e) in self.data.gap.iter().enumerate() {
+            let w = self.gap_share[k] * grow(g[at.gap + self.gap_pair[k]]);
+            links[e.0].push((e.1 as u32, w));
+            links[e.1].push((e.0 as u32, w));
+        }
+        b.gap_start.push(0);
+        for l in &links {
+            b.gap.extend(l);
+            b.gap_start.push(b.gap.len() as u32);
+        }
+
+        for i in 0..NEURONS {
+            let c = self.class[i];
+            let hold = g[at.hold + c];
+            let rate = DT / (0.1 * g[at.tau + c].clamp(-1.2, 3.0).exp());
+            let leak: f32 = links[i].iter().map(|l| l.1).sum();
+            b.bias.push(g[at.bias + c] - expected[i] - 0.5 * hold);
+            b.hold.push(hold);
+            b.rate.push(rate);
+            b.jitter.push(NOISE * rate.sqrt());
+            b.decay.push(1.0 / (1.0 + rate * (1.0 + leak)));
+        }
+
+        b.muscle_bias = vec![MUSCLE_TONE; MUSCLES];
+        for (k, e) in self.data.neuromuscular.iter().enumerate() {
+            b.muscle_bias[e.1] -= 0.5 * e.3 * self.muscle_share[k];
+            let w = self.muscle_share[k] * e.3 * grow(g[at.muscle + self.class[e.0]]);
+            b.muscle.push((e.0 as u32, e.1 as u32, w));
+        }
+        for o in 0..ORGANS.len() {
+            b.organ_bias[o] = g[at.organ_bias + o];
+        }
+        for (i, organ, w) in &self.data.organs {
+            let o = ORGANS.iter().position(|x| x == organ).unwrap();
+            let total: f32 = self.data.organs.iter().filter(|e| e.1 == *organ).map(|e| e.2).sum();
+            let w = 8.0 * w / total * grow(g[at.organ + self.class[*i] * ORGANS.len() + o]);
+            b.organ.push((*i as u32, o as u32, w));
+        }
+        for (k, a) in self.data.amines.iter().enumerate() {
+            let m = AMINES.iter().position(|x| *x == a.amine).unwrap();
+            let w = receptor_sign(&a.receptor) * grow(g[at.amine + k]) * 0.5;
+            a.to.iter().for_each(|&i| b.amine_to.push((m as u32, i as u32, w)));
+            if !b.amine_from.iter().any(|f| f.0 == m as u32) {
+                a.from.iter().for_each(|&i| b.amine_from.push((m as u32, i as u32, 1.0 / a.from.len() as f32)));
+            }
+        }
+        for (s, cells) in RECEPTORS {
+            for c in cells {
+                b.sense.push((s as u32, self.neuron(c) as u32, 4.0 * grow(g[at.sense + s as usize])));
+            }
+        }
+        for (k, (dorsal, ventral, reach, _)) in FEEL.iter().enumerate() {
+            for (i, n) in self.neurons.iter().enumerate() {
+                let side = match &n.name {
+                    x if x.starts_with(dorsal) => 1.0,
+                    x if x.starts_with(ventral) => -1.0,
+                    _ => continue,
+                };
+                let Some(row) = n.row.map(|r| r - 1.0) else { continue };
+                let (lo, hi) = match reach {
+                    Reach::Ahead => (row - REACH, row - 1.0),
+                    Reach::Behind => (row + 1.0, row + REACH),
+                    Reach::Head => (0.0, 4.0),
+                };
+                let lo = lo.round().clamp(0.0, JOINTS as f32 - 1.0) as u32;
+                let hi = hi.round().clamp(lo as f32, JOINTS as f32 - 1.0) as u32;
+                b.feel.push((i as u32, lo, hi, side * g[at.feel + k] / (8.0 * (hi - lo + 1) as f32)));
+            }
+        }
+        for i in 0..3 {
+            b.adapt[i] = DT / (2.0 * g[at.adapt + i].clamp(-2.0, 2.0).exp());
+        }
+        b
+    }
+}
+
+/// One genome, flattened for speed.
+#[derive(Default, Clone)]
+pub struct Brain {
+    input_start: Vec<u32>,
+    input: Vec<(u32, f32)>,
+    gap_start: Vec<u32>,
+    gap: Vec<(u32, f32)>,
+    bias: Vec<f32>,
+    hold: Vec<f32>,
+    rate: Vec<f32>,
+    jitter: Vec<f32>,
+    decay: Vec<f32>,
+    muscle: Vec<(u32, u32, f32)>,
+    muscle_bias: Vec<f32>,
+    organ: Vec<(u32, u32, f32)>,
+    organ_bias: [f32; 3],
+    amine_from: Vec<(u32, u32, f32)>,
+    amine_to: Vec<(u32, u32, f32)>,
+    sense: Vec<(u32, u32, f32)>,
+    feel: Vec<(u32, u32, u32, f32)>,
+    /// Per-step adaptation of salt, smell and temperature sense.
+    pub adapt: [f32; 3],
+}
+
+#[derive(Clone)]
+pub struct Mind<const L: usize> {
+    pub level: [F<L>; SLOTS],
+    pub fire: [F<L>; SLOTS],
+    pub muscle: [F<L>; MUSCLES],
+    pub organ: [F<L>; 3],
+    pub amine: [F<L>; 4],
+    /// Zero silences a neuron.
+    pub alive: [f32; NEURONS],
+}
+
+impl<const L: usize> Default for Mind<L> {
+    fn default() -> Self {
+        Self {
+            level: [[0.0; L]; SLOTS],
+            fire: [[0.0; L]; SLOTS],
+            muscle: [[0.0; L]; MUSCLES],
+            organ: [[0.0; L]; 3],
+            amine: [[0.0; L]; 4],
+            alive: [1.0; NEURONS],
+        }
+    }
+}
+
+/// Adds up weighted inputs. Two running sums keep the CPU from waiting on each addition.
+#[inline(always)]
+fn gather<const L: usize>(edges: &[(u32, f32)], from: &[F<L>; SLOTS], out: &mut F<L>) {
+    let mut a = *out;
+    let mut c = [0.0f32; L];
+    let (pairs, rest) = edges.as_chunks::<2>();
+    for &[(i, u), (j, w)] in pairs {
+        let (f, g) = (&from[i as usize % SLOTS], &from[j as usize % SLOTS]);
+        for l in 0..L {
+            a[l] = ma(u, f[l], a[l]);
+        }
+        for l in 0..L {
+            c[l] = ma(w, g[l], c[l]);
+        }
+    }
+    for &(i, u) in rest {
+        let f = &from[i as usize % SLOTS];
+        for l in 0..L {
+            a[l] = ma(u, f[l], a[l]);
+        }
+    }
+    *out = map(|l| a[l] + c[l]);
+}
+
+impl<const L: usize> Mind<L> {
+    pub fn step(&mut self, b: &Brain, senses: &[F<L>; SENSES], curvature: &[F<L>; JOINTS], noise: &mut Noise<L>) {
+        for i in 0..NEURONS {
+            for l in 0..L {
+                self.fire[i][l] = self.alive[i] * release(self.level[i][l]);
+            }
+        }
+        let mut drive = [[0.0f32; L]; NEURONS];
+        for &(s, i, w) in &b.sense {
+            for l in 0..L {
+                drive[i as usize][l] = ma(w, senses[s as usize][l], drive[i as usize][l]);
+            }
+        }
+        for &(i, lo, hi, w) in &b.feel {
+            for c in &curvature[lo as usize..=hi as usize] {
+                for l in 0..L {
+                    drive[i as usize][l] = ma(w, c[l], drive[i as usize][l]);
+                }
+            }
+        }
+        let mut pool = [[0.0f32; L]; 4];
+        for &(m, i, w) in &b.amine_from {
+            for l in 0..L {
+                pool[m as usize][l] = ma(w, self.fire[i as usize][l], pool[m as usize][l]);
+            }
+        }
+        for m in 0..4 {
+            for l in 0..L {
+                self.amine[m][l] += DT / AMINE_TAU * (pool[m][l] - self.amine[m][l]);
+            }
+        }
+        for &(m, i, w) in &b.amine_to {
+            for l in 0..L {
+                drive[i as usize][l] = ma(w, self.amine[m as usize][l], drive[i as usize][l]);
+            }
+        }
+
+        let was = self.level;
+        for i in 0..NEURONS {
+            let mut v = drive[i];
+            gather(&b.input[b.input_start[i] as usize..b.input_start[i + 1] as usize], &self.fire, &mut v);
+            gather(&b.gap[b.gap_start[i] as usize..b.gap_start[i + 1] as usize], &was, &mut v);
+            let n = noise.next();
+            for l in 0..L {
+                let x = v[l] + b.bias[i] + b.hold[i] * self.fire[i][l];
+                self.level[i][l] = (was[i][l] + b.rate[i] * x) * b.decay[i] + b.jitter[i] * n[l];
+            }
+        }
+
+        let mut pull = [[0.0f32; L]; MUSCLES];
+        for &(i, m, w) in &b.muscle {
+            for l in 0..L {
+                pull[m as usize][l] = ma(w, self.fire[i as usize][l], pull[m as usize][l]);
+            }
+        }
+        for m in 0..MUSCLES {
+            for l in 0..L {
+                let want = (pull[m][l] + b.muscle_bias[m]).clamp(0.0, 1.0);
+                self.muscle[m][l] += DT / MUSCLE_TAU * (want - self.muscle[m][l]);
+            }
+        }
+        let mut work = [[0.0f32; L]; 3];
+        for &(i, o, w) in &b.organ {
+            for l in 0..L {
+                work[o as usize][l] = ma(w, self.fire[i as usize][l] - 0.5, work[o as usize][l]);
+            }
+        }
+        for o in 0..3 {
+            for l in 0..L {
+                let want = release(2.0 * (work[o][l] + b.organ_bias[o]));
+                self.organ[o][l] += DT / 0.3 * (want - self.organ[o][l]);
+            }
+        }
+    }
+
+    /// Dorsal minus ventral pull at each joint.
+    pub fn pull(&self) -> [F<L>; JOINTS] {
+        let m = &self.muscle;
+        std::array::from_fn(|i| {
+            map(|l| {
+                let ventral = if i < 23 { 0.5 * (m[48 + i][l] + m[71 + i][l]) } else { m[71 + i][l] };
+                0.5 * (m[i][l] + m[24 + i][l]) - ventral
+            })
+        })
+    }
+}

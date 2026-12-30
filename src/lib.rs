@@ -1,4 +1,12 @@
+pub mod body;
+pub mod brain;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod cma;
+pub mod dish;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod evolve;
+pub mod lanes;
+pub mod life;
 pub mod rng;
 pub mod v1;
+pub mod worm;

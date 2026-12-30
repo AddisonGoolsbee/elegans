@@ -1,0 +1,246 @@
+//! One minute in 16 dishes: what a genome is scored on.
+use crate::body::{AGAR, WATER};
+use crate::brain::{Brain, DT};
+use crate::dish::{Blob, Dish, PLATE};
+use crate::lanes::{F, map};
+use crate::rng::Mt;
+use crate::worm::{HOME, Worm};
+use std::f32::consts::TAU;
+
+pub const LANES: usize = 16;
+type Lanes = F<LANES>;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Task {
+    Salt,
+    Food,
+    Repellent,
+    Heat,
+    Touch,
+    Bare,
+}
+use Task::*;
+
+pub const TASKS: [Task; LANES] = [
+    Salt, Salt, Salt, Salt, Food, Food, Food, Food, Repellent, Repellent, Heat, Heat, Touch, Touch, Bare, Bare,
+];
+
+/// Sums over the lanes of each task, each roughly -1 to 1.
+#[derive(Clone, Copy, Default, Debug)]
+pub struct Score {
+    pub crawl: f32,
+    pub salt: f32,
+    pub food: f32,
+    pub repellent: f32,
+    pub heat: f32,
+    pub front: f32,
+    pub back: f32,
+    pub pump: f32,
+    pub wander: f32,
+    pub effort: f32,
+}
+
+impl Score {
+    pub fn total(&self, seeking: f32) -> f32 {
+        2.0 * self.crawl - 0.3 * self.effort
+            + seeking
+                * (1.5 * self.salt
+                    + 2.0 * self.food
+                    + self.repellent
+                    + self.heat
+                    + 0.7 * self.front
+                    + 0.5 * self.back
+                    + 0.5 * self.pump
+                    + 0.5 * self.wander)
+    }
+
+    pub fn names() -> [&'static str; 10] {
+        ["crawl", "salt", "food", "repellent", "heat", "front", "back", "pump", "wander", "effort"]
+    }
+
+    pub fn values(&self) -> [f32; 10] {
+        [
+            self.crawl, self.salt, self.food, self.repellent, self.heat, self.front, self.back, self.pump,
+            self.wander, self.effort,
+        ]
+    }
+
+    pub fn from_values(v: [f32; 10]) -> Self {
+        let [crawl, salt, food, repellent, heat, front, back, pump, wander, effort] = v;
+        Self { crawl, salt, food, repellent, heat, front, back, pump, wander, effort }
+    }
+}
+
+pub struct Setup {
+    pub dish: Dish<LANES, 1>,
+    pub heading: Lanes,
+    start: Lanes,
+    pokes: [[f32; LANES]; 2],
+    seed: u32,
+}
+
+/// Forward speed worth full marks, mm/s. Roberts et al. 2016 measured 0.16 to 0.24.
+const CRUISE: f32 = 0.22;
+const SETTLE: f32 = 4.0;
+
+pub fn setup(seed: u32) -> Setup {
+    let mut r = Mt::new(seed);
+    let mut u = |lo: f32, hi: f32| lo + (hi - lo) * r.uniform() as f32;
+    let mut dish = Dish::blank();
+    let mut heading = [0.0; LANES];
+    let mut start = [1.0; LANES];
+    let mut pokes = [[1e9; LANES]; 2];
+    let blob = |b: &mut Blob<LANES>, l: usize, d: f32, a: f32, peak: f32, sigma: f32| {
+        b.x[l] = d * a.cos();
+        b.y[l] = d * a.sin();
+        b.peak[l] = peak;
+        b.tight[l] = 1.0 / (2.0 * sigma * sigma);
+    };
+    for l in 0..LANES {
+        heading[l] = u(0.0, TAU);
+        let away = u(0.0, TAU);
+        match TASKS[l] {
+            Salt => {
+                start[l] = u(3.0, 5.0);
+                blob(&mut dish.salt[0], l, start[l], away, u(30.0, 80.0), u(2.0, 3.5));
+            }
+            Food => {
+                let w = &mut dish.lawn[0];
+                w.radius[l] = u(1.0, 1.5);
+                w.density[l] = u(0.7, 1.0);
+                start[l] = u(2.0, 4.0);
+                let d = start[l] + w.radius[l];
+                w.x[l] = d * away.cos();
+                w.y[l] = d * away.sin();
+            }
+            Repellent => blob(&mut dish.repellent[0], l, u(2.0, 3.0), heading[l] + u(-0.4, 0.4), 1.0, 0.7),
+            Heat => {
+                let slope = u(0.3, 0.6);
+                start[l] = u(1.5, 2.5);
+                dish.warmth[l] = HOME + start[l];
+                dish.warmth_slope[0][l] = slope * away.cos();
+                dish.warmth_slope[1][l] = slope * away.sin();
+            }
+            Touch => {
+                let first = u(10.0, 16.0);
+                let second = first + u(12.0, 18.0);
+                let front = l % 2;
+                pokes[front][l] = first;
+                pokes[1 - front][l] = second;
+            }
+            Bare => {}
+        }
+    }
+    Setup { dish, heading, start, pokes, seed }
+}
+
+pub fn live(b: &Brain, set: &Setup, seconds: f32) -> Score {
+    let d = &set.dish;
+    let mut w = Worm::new([0.0; LANES], [0.0; LANES], set.heading, d, set.seed);
+    let steps = (seconds / DT) as usize;
+    let mut slow = [0.0f32; LANES];
+    let (mut travel, mut goal, mut late, mut back_time) = ([0.0f32; LANES], [0.0; LANES], [0.0; LANES], [0.0; LANES]);
+    let (mut pump_on, mut pump_off, mut on) = ([0.0f32; LANES], [0.0f32; LANES], [0.0f32; LANES]);
+    let (mut fled, mut sped) = ([0.0f32; LANES], [0.0f32; LANES]);
+    let mut work = 0.0;
+    for k in 0..steps {
+        let t = k as f32 * DT;
+        for side in 0..2 {
+            w.poke[side] = map(|l| if (0.0..0.5).contains(&(t - set.pokes[side][l])) { 1.0 } else { 0.0 });
+        }
+        let before = w.mind.muscle;
+        w.step(b, d);
+        for (a, b) in w.mind.muscle.iter().zip(&before) {
+            for l in 0..LANES {
+                work += (a[l] - b[l]) * (a[l] - b[l]);
+            }
+        }
+        for l in 0..LANES {
+            slow[l] += DT / 0.5 * (w.body.speed[l] - slow[l]);
+        }
+        if t < SETTLE {
+            continue;
+        }
+        let [cx, cy] = &w.body.center;
+        for l in 0..LANES {
+            let since = [t - set.pokes[0][l], t - set.pokes[1][l]];
+            let reacting = since.iter().any(|s| (0.3..3.5).contains(s));
+            if !reacting {
+                travel[l] += slow[l].clamp(-CRUISE, CRUISE);
+            }
+            if slow[l] < -0.05 {
+                back_time[l] += 1.0;
+            }
+            let share = if t > 0.6 * seconds { 1.0 } else { 0.0 };
+            late[l] += share;
+            match TASKS[l] {
+                Salt => {
+                    let b = &d.salt[0];
+                    let far = (cx[l] - b.x[l]).hypot(cy[l] - b.y[l]);
+                    goal[l] += share * (1.0 - far / set.start[l]).max(-1.0);
+                }
+                Food => {
+                    let q = &d.lawn[0];
+                    let far = ((cx[l] - q.x[l]).hypot(cy[l] - q.y[l]) - q.radius[l]).max(0.0);
+                    goal[l] += share * (1.0 - far / set.start[l]).max(-1.0);
+                }
+                Repellent => {
+                    let b = &d.repellent[0];
+                    let r2 = (w.body.head[0][l] - b.x[l]).powi(2) + (w.body.head[1][l] - b.y[l]).powi(2);
+                    goal[l] -= (-r2 * b.tight[l]).exp();
+                }
+                Heat => {
+                    let now = d.warmth[l] + d.warmth_slope[0][l] * cx[l] + d.warmth_slope[1][l] * cy[l];
+                    goal[l] += share * (1.0 - (now - HOME).max(0.0) / set.start[l]).max(-1.0);
+                }
+                Touch => {
+                    if (0.5..3.0).contains(&since[0]) {
+                        fled[l] -= slow[l] / 0.2;
+                    }
+                    if (0.5..3.0).contains(&since[1]) {
+                        sped[l] += slow[l] / 0.2;
+                    }
+                }
+                Bare => {}
+            }
+            let f = w.food[l];
+            on[l] += f;
+            pump_on[l] += f * w.mind.organ[0][l];
+            pump_off[l] += (1.0 - f) * w.mind.organ[0][l];
+        }
+    }
+    let steps = steps as f32 - SETTLE / DT;
+    let mean = |t: Task, v: &dyn Fn(usize) -> f32| {
+        let ls = (0..LANES).filter(|&l| TASKS[l] == t);
+        ls.clone().map(v).sum::<f32>() / ls.count() as f32
+    };
+    let poked = 2.5 / DT;
+    let mut pump = 0.0;
+    for l in 0..LANES {
+        let resting = pump_off[l] / (steps - on[l]).max(1.0);
+        let eating = if on[l] > 100.0 { pump_on[l] / on[l] } else { 0.0 };
+        pump += (eating * if TASKS[l] == Food { 4.0 } else { 0.0 } - resting) / LANES as f32;
+    }
+    let crawling = (0..LANES).filter(|&l| TASKS[l] != Food);
+    Score {
+        crawl: crawling.clone().map(|l| travel[l] / steps / CRUISE).sum::<f32>() / crawling.count() as f32,
+        salt: mean(Salt, &|l| goal[l] / late[l]),
+        food: mean(Food, &|l| goal[l] / late[l]),
+        repellent: mean(Repellent, &|l| (4.0 * goal[l] / steps).max(-1.0)),
+        heat: mean(Heat, &|l| goal[l] / late[l]),
+        front: mean(Touch, &|l| (fled[l] / poked).clamp(-1.0, 1.0)),
+        back: mean(Touch, &|l| (sped[l] / poked).clamp(-1.0, 1.0)),
+        pump,
+        // Real worms spend about 16% of the time backing up (Roberts et al. 2016).
+        wander: mean(Bare, &|l| -((back_time[l] / steps - 0.16).abs() / 0.16).min(1.0)),
+        effort: work / (LANES as f32 * steps * DT) / 10.0,
+    }
+}
+
+pub fn plate_of(water: bool) -> Dish<LANES, 1> {
+    let mut d = Dish::blank();
+    let k = if water { WATER } else { AGAR };
+    d.drag = [[k.along; LANES], [k.across; LANES]];
+    d.wall = PLATE;
+    d
+}
