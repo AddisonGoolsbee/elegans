@@ -113,7 +113,7 @@ fn rewind(b: &Brain, shots: &[Shot], set: &Setup, aim: &Aim, slopes: &mut Slopes
     let z = [0.0f32; LANES];
     let mut d = set.dish.clone();
     let stiff = joint_stiffness();
-    let [shape, straight, salt, steer, back, joints, turn, _] = aim.price;
+    let [shape, straight, salt, steer, back, joints, turn, heed, _] = aim.price;
 
     let mut asks = Asks::default();
     span.clone().step_by(WINDOW).for_each(|first| asks.next(set, &shots[first + 1].center));
@@ -176,10 +176,10 @@ fn rewind(b: &Brain, shots: &[Shot], set: &Setup, aim: &Aim, slopes: &mut Slopes
                 let steering = (asks.way[i][l] == Some(Way::Ahead))
                     .then(|| wanted(&was.center, &was.angle, set, l))
                     .flatten()
-                    .map_or(0.0, |want| 2.0 * steer * (turned[l] - want) * per_turn(n, set));
+                    .map_or(0.0, |want| steer * astray(turned[l] - want).1 * per_turn(n, set));
                 let backing = asks.way[i][l] == Some(Way::Back);
                 let sharp = if asks.sharp[i][l] {
-                    2.0 * turn * (turned[l] / OMEGA - 1.0) / OMEGA / asks.turned()
+                    2.0 * turn * (turned[l] / set.omega(l) - 1.0) / set.omega(l) / asks.turned()
                 } else {
                     0.0
                 };
@@ -206,7 +206,8 @@ fn rewind(b: &Brain, shots: &[Shot], set: &Setup, aim: &Aim, slopes: &mut Slopes
                 let price = |j: usize| {
                     asks.way[at / WINDOW][l].map_or(0.0, |w| {
                         let whole = if w == Way::Ahead { shape } else { back };
-                        2.0 / POWER * (whole + 2.0 * joints * missed[w as usize][j]) / asked[w as usize]
+                        let extra = if asks.heed[at / WINDOW][l] { heed / asks.heeded() } else { 0.0 };
+                        2.0 / POWER * ((whole + 2.0 * joints * missed[w as usize][j]) / asked[w as usize] + extra)
                     })
                 };
                 for j in 0..JOINTS {
@@ -238,7 +239,7 @@ fn rewind(b: &Brain, shots: &[Shot], set: &Setup, aim: &Aim, slopes: &mut Slopes
                 if at % WINDOW == edge {
                     let i = at / WINDOW;
                     let (start, end) = (&shots[span.start + i * WINDOW + 1].center, &shots[span.start + (i + 1) * WINDOW].center);
-                    for l in (0..LANES).filter(|&l| asks.sharp[i][l] && set.task(l) == Task::Fade) {
+                    for l in (0..LANES).filter(|&l| asks.sharp[i][l] && set.darts(l)) {
                         for a in 0..2 {
                             let pull = 2.0 * turn * STAY * (end[a][l] - start[a][l]) / (ROOM * ROOM) / asks.turned();
                             body.center[a][l] += sign * pull;

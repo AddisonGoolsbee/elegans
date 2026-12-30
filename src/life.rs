@@ -118,7 +118,7 @@ const STEER: f32 = 0.14;
 /// Closer to the salt than this there is nothing to steer for, mm.
 const THERE: f32 = 0.7;
 
-pub const TERMS: usize = 8;
+pub const TERMS: usize = 9;
 
 /// Means over the dishes each applies to.
 #[derive(Clone, Copy, Default, Debug)]
@@ -139,25 +139,27 @@ pub struct Score {
     /// 0 for a sharp turn after backing up as big as real ones, -1 for going on the way it came. Where
     /// salt fades it also loses for ending up far from where it turned back.
     pub turn: f32,
+    /// Like `shape`, just after a touch on the tail while backing up.
+    pub heed: f32,
     /// Body lengths per second, headward. Not trained on. Real worms made 0.232.
     pub speed: f32,
 }
 
 impl Score {
     pub fn total(&self, seeking: f32) -> f32 {
-        8.0 * self.shape + 8.0 * self.joints + 4.0 * self.turn + 8.0 * self.back + self.straight + seeking * (self.salt + 4.0 * self.steer)
+        8.0 * self.shape + 8.0 * self.joints + 4.0 * self.turn + 3.0 * self.heed + 8.0 * self.back + self.straight + seeking * (self.salt + 4.0 * self.steer)
     }
 
     pub fn names() -> [&'static str; TERMS] {
-        ["shape", "straight", "salt", "steer", "back", "joints", "turn", "speed"]
+        ["shape", "straight", "salt", "steer", "back", "joints", "turn", "heed", "speed"]
     }
 
     pub fn values(&self) -> [f32; TERMS] {
-        [self.shape, self.straight, self.salt, self.steer, self.back, self.joints, self.turn, self.speed]
+        [self.shape, self.straight, self.salt, self.steer, self.back, self.joints, self.turn, self.heed, self.speed]
     }
 
-    pub fn from_values([shape, straight, salt, steer, back, joints, turn, speed]: [f32; TERMS]) -> Self {
-        Self { shape, straight, salt, steer, back, joints, turn, speed }
+    pub fn from_values([shape, straight, salt, steer, back, joints, turn, heed, speed]: [f32; TERMS]) -> Self {
+        Self { shape, straight, salt, steer, back, joints, turn, heed, speed }
     }
 }
 
@@ -267,6 +269,16 @@ impl Setup {
     }
 
     /// What the worm should be doing in a window: crawl, back up, or either while it changes over.
+    /// Whether it should back up only briefly, with the turn right after.
+    fn darts(&self, l: usize) -> bool {
+        matches!(self.task(l), Task::Fade | Task::Front)
+    }
+
+    /// Radians it should turn after backing up.
+    fn omega(&self, l: usize) -> f32 {
+        if self.darts(l) { OMEGA_SHORT } else { OMEGA }
+    }
+
     fn cue(&self, l: usize, window: usize) -> Option<Way> {
         let first = self.drop[l].2;
         if !self.task(l).flees() || window < first {
@@ -282,7 +294,7 @@ impl Setup {
         if self.drop[l].1 == usize::MAX {
             return Some(Way::Back);
         }
-        if self.task(l) == Task::Fade {
+        if self.darts(l) {
             // Backing up and turning share one window, because real reversals mostly last a second or three.
             return if (window - first) % self.every() == 0 { None } else { Some(Way::Ahead) };
         }
@@ -350,6 +362,8 @@ struct Asks {
     way: Vec<[Option<Way>; LANES]>,
     /// Whether it should turn sharply: it has just backed up, and its tail is clear.
     sharp: Vec<[bool; LANES]>,
+    /// Whether its tail was just touched.
+    heed: Vec<[bool; LANES]>,
     far: Vec<Lanes>,
 }
 
@@ -363,7 +377,10 @@ impl Asks {
         let leaving = |l: usize, i: usize| i > 0 && self.far[i][l] - self.far[i - 1][l] > LEAVING;
         let free = |l: usize| matches!(set.task(l), Task::Salt | Task::Both) && (leaving(l, i) || i > 0 && leaving(l, i - 1));
         let cue: [_; LANES] = std::array::from_fn(|l| set.cue(l, i));
-        self.sharp.push(std::array::from_fn(|l| cue[l].is_none() && !matches!(set.task(l), Task::Tail | Task::Front | Task::Rear)));
+        self.sharp.push(std::array::from_fn(|l| cue[l].is_none() && !matches!(set.task(l), Task::Tail | Task::Rear)));
+        self.heed.push(std::array::from_fn(|l| {
+            set.task(l) == Task::Rear && i.checked_sub(set.drop[l].2).is_some_and(|w| w % set.every() == set.lesson.backs())
+        }));
         let way = std::array::from_fn(|l| if cue[l] == Some(Way::Ahead) && free(l) { None } else { cue[l] });
         self.way.push(way);
     }
@@ -371,6 +388,10 @@ impl Asks {
     /// Windows that ask for each way of moving, over all dishes, at least 1 so it can divide.
     fn asked(&self) -> [f32; 2] {
         [Way::Ahead, Way::Back].map(|w| self.way.as_flattened().iter().filter(|x| **x == Some(w)).count().max(1) as f32)
+    }
+
+    fn heeded(&self) -> f32 {
+        self.heed.as_flattened().iter().filter(|x| **x).count().max(1) as f32
     }
 
     fn turned(&self) -> f32 {
@@ -501,6 +522,13 @@ fn turns(from: &Lanes, angle: &[Lanes; LINKS]) -> Lanes {
     std::array::from_fn(|l| (facing(angle, l) - from[l]) * PER_MINUTE)
 }
 
+/// Price of turning this much more than wanted, in radians, and its slope. Levels off, because a sharp turn
+/// is not bad steering.
+fn astray(x: f32) -> (f32, f32) {
+    let y = 1.0 + x * x;
+    (x * x / y, 2.0 * x / (y * y))
+}
+
 /// Price of a squared radian turned wrong in one window of one dish.
 fn per_turn(n: f32, set: &Setup) -> f32 {
     let full = STEER * WINDOW as f32 * DT;
@@ -510,6 +538,8 @@ fn per_turn(n: f32, set: &Setup) -> f32 {
 /// Radians of a sharp turn after backing up, toward the belly as most real ones are. Filmed worms off
 /// food turned 92 to 153 degrees after backing up for 1.5 s or more (medians, 14 turns).
 const OMEGA: f32 = -2.1;
+/// The same after a short reversal: 153 degrees, the median of 7 filmed ones that lasted 1.5 to 3 s.
+const OMEGA_SHORT: f32 = -2.67;
 /// Millimeters a worm may move while it backs up from fading salt and turns. A reversal of 1.2 s, the
 /// median of 689 filmed ones, covers about this much.
 const ROOM: f32 = 0.4;
@@ -599,13 +629,13 @@ pub fn live(b: &Brain, set: &Setup, seconds: f32) -> Score {
             if (at + 1) % WINDOW == 0 {
                 for l in 0..LANES {
                     if let (Some(want), was) = plan[l] {
-                        out.steer -= (facing(&w.body.angle, l) - was - want).powi(2) * per_turn(n, set);
+                        out.steer -= astray(facing(&w.body.angle, l) - was - want).0 * per_turn(n, set);
                     }
                 }
                 let turned: Lanes = std::array::from_fn(|l| facing(&w.body.angle, l) - plan[l].1);
                 for l in (0..LANES).filter(|&l| asks.sharp[i][l]) {
-                    out.turn -= (turned[l] / OMEGA - 1.0).powi(2);
-                    if set.task(l) == Task::Fade {
+                    out.turn -= (turned[l] / set.omega(l) - 1.0).powi(2);
+                    if set.darts(l) {
                         let moved: f32 = (0..2).map(|a| (w.body.center[a][l] - was[a][l]).powi(2)).sum();
                         out.turn -= STAY * moved / (ROOM * ROOM);
                     }
@@ -630,7 +660,10 @@ pub fn live(b: &Brain, set: &Setup, seconds: f32) -> Score {
             if (at + 1) % WINDOW == 0 {
                 for l in 0..LANES {
                     match asks.way[i][l] {
-                        Some(Way::Ahead) => out.shape += fits[l].shape(),
+                        Some(Way::Ahead) => {
+                            out.shape += fits[l].shape();
+                            out.heed += if asks.heed[i][l] { fits[l].shape() } else { 0.0 };
+                        }
                         Some(Way::Back) => out.back += fits[l].shape(),
                         None => {}
                     }
@@ -649,6 +682,7 @@ pub fn live(b: &Brain, set: &Setup, seconds: f32) -> Score {
     out.shape /= asked[0];
     out.back /= asked[1];
     out.turn /= asks.turned();
+    out.heed /= asks.heeded();
     out.straight -= SPIN * spin / (0.5 * asked[1]);
     for way in [Way::Ahead, Way::Back] {
         out.joints -= misses(&seen, &asks, way).iter().map(|m| m * m).sum::<f32>() / JOINTS as f32;
