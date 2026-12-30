@@ -4,14 +4,16 @@ A simulation of *C. elegans*, the 1 mm worm: its body, its senses and all 302 of
 
 Watch it: https://elegans.gools.be
 
-It does four things so far, each checked against filmed worms or with the sense behind it cut:
+It does six things so far, each checked against filmed worms or with the sense behind it cut:
 
 - Crawls with the shape, speed and stride of 12 filmed worms.
-- Finds salt by taste, steering left or right as needed. 88 to 93% of worms get within 0.5 mm in 4 minutes, 6% when there is none and none with their taste cells killed.
+- Finds salt by taste, steering left or right as needed. 97% of worms get within 0.5 mm in 4 minutes, 4% when there is none or they can't taste it.
 - Backs away from repellent on its nose with the backward wave of 40 filmed reversals, and crawls on forward once its tail is in it too.
-- Turns sharply after backing up, curling head to tail as deep as filmed worms do. 84% find salt behind a patch of repellent.
+- Turns sharply after backing up, curling head to tail as deep as filmed worms do. 97% find salt behind a patch of repellent.
+- Backs up and turns when the taste of salt fades, which brings it back to salt it has passed.
+- Backs away from a poke on the front half, and goes forward from a long one on the back half.
 
-It can't smell, eat or feel touch yet. It loops around the salt once it arrives, and often wanders off for good if the drop is narrow. Its sharp turns are all nearly the same size and always toward the belly, where real ones vary. Skills come back one at a time, each once the ones before it hold up.
+It can't smell or eat yet. It wants ever more salt, where real worms look for the level they grew up with. It circles the salt about 1 mm out instead of settling on it. A poke of half a second on the tail rarely stops it backing up, and one while it crawls doesn't speed it up. Killing AVB barely slows it, where real worms lose about half their speed. Its sharp turns are all nearly the same size and always toward the belly, where real ones vary. Skills come back one at a time, each once the ones before it hold up.
 
 ### Real, guessed and missing
 
@@ -30,7 +32,7 @@ uv run data/crawl.py              # measure the crawl in recordings of real worm
 target/release/elegans learn runs/mine.json --lesson gaits --seeking 0 --seconds 16 --keep 0.997   # from nothing to crawling both ways in a few minutes
 target/release/elegans learn runs/mine.json --lesson switch --seeking 0 --keep 0.997              # then changing between the two
 target/release/elegans learn runs/mine.json --lesson all --keep 0.997                             # then salt and brief drops
-target/release/elegans score runs/mine.json   # on dishes it never trained on
+target/release/elegans exam runs/mine.json    # one grade for everything it can do, on dishes it never trained on
 target/release/elegans lab runs/mine.json     # against published measurements of real worms
 ./build-web.sh runs/mine.json                 # put it on the page
 ./stamp.sh                                    # after editing anything in docs/, or browsers mix old and new files
