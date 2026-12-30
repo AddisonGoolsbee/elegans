@@ -115,7 +115,8 @@ impl Climb {
     }
 }
 
-fn report(a: &Anatomy, from: &mut Genome, on: Lesson, seconds: f32, clock: std::time::Instant, out: &Path) {
+/// Saves the brain and returns its score.
+fn report(a: &Anatomy, from: &mut Genome, on: Lesson, seconds: f32, clock: std::time::Instant, out: &Path) -> f32 {
     let s = examine(a, &from.genes, on, 1_000_000..1_000_016, seconds);
     let parts: Vec<String> = Score::names().iter().zip(s.values()).map(|(n, v)| format!("{n} {v:.2}")).collect();
     println!(
@@ -129,6 +130,7 @@ fn report(a: &Anatomy, from: &mut Genome, on: Lesson, seconds: f32, clock: std::
         from.history.push((from.generation, from.genes.clone()));
     }
     from.write(a, out);
+    s.total(1.0)
 }
 
 pub fn evolve(a: &Anatomy, mut from: Genome, plan: &Plan, out: &Path) -> Genome {
@@ -191,6 +193,7 @@ pub fn learn(a: &Anatomy, mut from: Genome, plan: &Course, out: &Path) -> Genome
     let clock = std::time::Instant::now();
     let aim = Aim { price: prices(plan.seeking), keep: plan.keep };
     let mut saved = clock.elapsed();
+    let mut best = f32::MIN;
     for g in 1..=plan.gens {
         let seeds: Vec<u32> = (0..plan.dishes).map(|_| rng.next_u32()).collect();
         let slopes: Vec<Vec<f32>> = seeds
@@ -214,7 +217,11 @@ pub fn learn(a: &Anatomy, mut from: Genome, plan: &Course, out: &Path) -> Genome
         from.generation += 1;
         if (clock.elapsed() - saved).as_secs() >= 45 || g == plan.gens {
             saved = clock.elapsed();
-            report(a, &mut from, plan.lesson, plan.seconds, clock, out);
+            let total = report(a, &mut from, plan.lesson, plan.seconds, clock, out);
+            if total > best {
+                best = total;
+                from.write(a, &out.with_extension("best"));
+            }
         }
     }
     from
