@@ -3,8 +3,7 @@
 //! a check nobody picked for.
 use crate::brain::{Anatomy, Brain, DT};
 use crate::dish::Dish;
-use crate::evolve::examine;
-use crate::life::{LANES, Lesson, plate_of};
+use crate::life::{Fit, LANES, WINDOW, Way, likeness, plate_of};
 use crate::worm::Worm;
 use rayon::prelude::*;
 
@@ -41,6 +40,8 @@ struct Film {
     head: Vec<[Row; 2]>,
     /// Strongest repellent met by the nose.
     dose: Row,
+    /// Each window from `STEADY` on, matched to real crawling and to real backing up.
+    fits: [Vec<[Fit; LANES]>; 2],
     /// Mean output of each touch neuron.
     touch: Vec<f32>,
 }
@@ -48,7 +49,7 @@ struct Film {
 fn film(b: &Brain, mut d: Plate, turn: Row, seed: u32, steps: usize, act: &dyn Fn(usize, &mut Plate, &mut [Row; 2])) -> Film {
     let mut w = Worm::new([0.0; LANES], [0.0; LANES], turn, &d, 5000 + seed);
     let cells = b.touch_cells();
-    let mut f = Film { speed: vec![], angle: vec![], center: vec![], head: vec![], dose: [0.0; LANES], touch: vec![0.0; cells.len()] };
+    let mut f = Film { speed: vec![], angle: vec![], center: vec![], head: vec![], dose: [0.0; LANES], touch: vec![0.0; cells.len()], fits: [vec![], vec![]] };
     for k in 0..steps {
         w.poke = [[0.0; LANES]; 2];
         act(k, &mut d, &mut w.poke);
@@ -60,6 +61,15 @@ fn film(b: &Brain, mut d: Plate, turn: Row, seed: u32, steps: usize, act: &dyn F
         f.head.push(v.head);
         let met = d.repellent_at(&v.head[0], &v.head[1]);
         (0..LANES).for_each(|l| f.dose[l] = f.dose[l].max(met[l]));
+        if let Some(at) = k.checked_sub(STEADY).filter(|_| steps <= 4000) {
+            for (fits, way) in f.fits.iter_mut().zip([Way::Ahead, Way::Back]) {
+                if at % WINDOW == 0 {
+                    fits.push([Fit::new(way); LANES]);
+                }
+                let now = fits.last_mut().unwrap();
+                (0..LANES).for_each(|l| now[l].add(at, &v.curvature, l));
+            }
+        }
         f.touch.iter_mut().zip(&cells).for_each(|(t, &i)| *t += w.mind.fire[i][0] / steps as f32);
     }
     f
@@ -103,6 +113,8 @@ impl Film {
     }
 }
 
+/// When a worm dropped on a plate, or into repellent at step 1000, has settled into its gait.
+const STEADY: usize = 1200;
 /// Steps in one stride.
 const STRIDE: usize = 182;
 const SALT: f32 = 60.0;
@@ -200,7 +212,12 @@ pub fn exam(a: &Anatomy, genes: &[f32], paper: u32) -> Exam {
     let mut sets: Vec<Vec<Film>> = (0..12).map(|_| vec![]).collect();
     films.into_iter().for_each(|(t, f)| sets[t].push(f));
     let [plain, salt, behind, narrow, edge, weak, strong, held, fades, front, back, both] = sets.try_into().ok().unwrap();
-    let score = examine(a, genes, Lesson::All, 3_000_000 + 16 * paper..3_000_016 + 16 * paper, 40.0);
+    // Windows of steady crawling, and of backing up from repellent that stays.
+    let gait = |f: &[Film], way: usize, windows: usize| {
+        let seen: Vec<&Fit> = f.iter().flat_map(|f| f.fits[way][..windows].as_flattened()).collect();
+        likeness(&seen)
+    };
+    let (ahead, reverse) = (gait(&plain, 0, 7), gait(&held, 1, 3));
 
     let every = |f: &[Film], g: &dyn Fn(&Film, usize, usize) -> f32| -> Vec<f32> {
         f.iter().enumerate().flat_map(|(s, f)| (0..LANES).map(move |l| g(f, l, when(s as u32)))).collect()
@@ -223,14 +240,14 @@ pub fn exam(a: &Anatomy, genes: &[f32], paper: u32) -> Exam {
         })
         .collect();
     let late = |f: &Film, l: usize| (21000..24000).step_by(20).map(|k| f.far(l, k, 1.95)).sum::<f32>() / 150.0;
-    // Ahead again a second after the touch began.
+    // Ahead again a second after the touch began. About a quarter of worms haven't started backing up by then.
     let heeds = |f: &[Film]| mean(&every(f, &|f, l, w| (f.mean_speed(l, w + 100, w + 150) > 0.0) as u8 as f32));
     let quick: Vec<f32> = every(&back, &|f, l, w| f.mean_speed(l, w, w + 100) / f.mean_speed(l, w - 400, w).max(0.05));
     let mark = |name, value, nothing, everything| Mark { name, value, scale: (nothing, everything) };
     Exam(vec![
-        mark("crawl like filmed worms", score.shape, 0.7, 0.95),
-        mark("back up like filmed worms", score.back, 0.7, 0.95),
-        mark("every joint right", score.joints, -0.15, -0.01),
+        mark("crawl like filmed worms", ahead.0, 0.7, 0.95),
+        mark("back up like filmed worms", reverse.0, 0.7, 0.95),
+        mark("every joint right", ahead.1 + reverse.1, -0.15, -0.01),
         mark("crawl straight, deg/s", mean(&drift).abs(), 3.0, 0.5),
         mark("find salt", reach(&salt), 0.5, 1.0),
         mark("find salt behind repellent", reach(&behind), 0.3, 1.0),
@@ -250,7 +267,7 @@ pub fn exam(a: &Anatomy, genes: &[f32], paper: u32) -> Exam {
         mark("back up when touched in front", backs(&front), 0.3, 1.0),
         mark("turn after that, deg", at(every(&front, &|f, l, w| turn(f, l, w, w + 600)), 0.5, 180.0), 120.0, 40.0),
         mark("speed after a touch behind", at(quick, 0.5, 0.0), 0.5, 1.0),
-        mark("turned around by a touch behind", heeds(&both[..2]) - heeds(&both[2..]), 0.0, 0.9),
+        mark("turned around by a touch behind", heeds(&both[..2]) - heeds(&both[2..]), 0.0, 0.7),
         mark("touch neurons at rest", plain.iter().map(|f| f.touch.iter().copied().fold(0.0, f32::max)).fold(0.0, f32::max), 0.6, 0.15),
     ])
 }

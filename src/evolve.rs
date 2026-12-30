@@ -212,6 +212,7 @@ pub fn learn(a: &Anatomy, mut from: Genome, plan: &Course, out: &Path) -> Genome
     let aim = Aim { price: prices(plan.seeking), keep: plan.keep };
     let mut saved = clock.elapsed();
     let mut best = (exam(a, &from.genes, 0).grade(), score(a, &from.genes, plan.lesson, plan.seconds).total(1.0), from.genes.clone());
+    from.write(a, &out.with_extension("best"));
     println!("starts at grade {:.1}, total {:.2}", best.0, best.1);
     let mut fresh = 0;
     let mut at = from.genes.clone();

@@ -68,7 +68,7 @@ impl Lesson {
             Lesson::Switch => [Bare, Bare, Drop, Drop, Drop, Drop, Drop, Drop],
             Lesson::Hold => [Bare, Bare, Salt, Salt, Salt, Drop, Drop, Drop],
             Lesson::All if seed % 2 == 0 => [Bare, Salt, Salt, Fade, Both, Both, Drop, Tail],
-            Lesson::All => [Bare, Salt, Salt, Fade, Both, Front, Rear, Drop],
+            Lesson::All => [Bare, Salt, Rear, Fade, Both, Front, Rear, Drop],
         }
     }
 
@@ -104,7 +104,7 @@ pub const BACK_PHASE: [f32; JOINTS] = [
 /// Strides per second.
 pub const STRIDE: f32 = 0.55;
 /// The crawl is compared over two strides at a time, free to start anywhere in the stride.
-const WINDOW: usize = (2.0 / STRIDE / DT) as usize;
+pub(crate) const WINDOW: usize = (2.0 / STRIDE / DT) as usize;
 /// Turning is charged over stretches this long, so an early spin can't make up for later circling.
 const STRETCH: usize = 3 * WINDOW;
 const SETTLE: f32 = 2.0;
@@ -149,7 +149,7 @@ pub struct Score {
 
 impl Score {
     pub fn total(&self, seeking: f32) -> f32 {
-        8.0 * self.shape + 8.0 * self.joints + 4.0 * self.turn + 3.0 * self.heed + 8.0 * self.quiet + 8.0 * self.back + self.straight + seeking * (self.salt + 4.0 * self.steer)
+        8.0 * self.shape + 8.0 * self.joints + 4.0 * self.turn + 6.0 * self.heed + 8.0 * self.quiet + 8.0 * self.back + self.straight + seeking * (self.salt + 4.0 * self.steer)
     }
 
     pub fn names() -> [&'static str; TERMS] {
@@ -170,7 +170,8 @@ pub struct Setup {
     pub heading: Lanes,
     pub start: Lanes,
     pub lesson: Lesson,
-    /// Steps a worm has been in repellent when its tail is touched.
+    /// Steps before the second window that a drop lands, or 0 when it lands with the first. Worms whose
+    /// tail is touched as that window starts should stop backing up. The rest should back up all through it.
     lead: [usize; LANES],
     /// Steps a touch on the tail lasts.
     touched: [usize; LANES],
@@ -216,7 +217,7 @@ pub fn lesson(seed: u32, lesson: Lesson) -> Setup {
         let touch = u(20.0, 80.0) as usize;
         let (slow, climb) = (u(0.0, 1.0) < 0.5, u(50.0, 300.0));
         let strong = drops.0;
-        let (poke, early) = (u(25f32.ln(), 250f32.ln()).exp() as usize, u(100.0, 300.0) as usize);
+        let (poke, early, twin) = (u(25f32.ln(), 250f32.ln()).exp() as usize, u(90.0, 130.0) as usize, u(0.0, 1.0) < 0.5);
         let weak = u(0.03f32.ln(), 0.0).exp();
         let drops = match lesson {
             Lesson::Gaits => (drops.0, usize::MAX, 0),
@@ -231,6 +232,10 @@ pub fn lesson(seed: u32, lesson: Lesson) -> Setup {
             match task {
                 Task::Drop | Task::Both => {
                     drop[l] = if task == Task::Drop && held { (drops.0, usize::MAX, drops.2) } else { drops };
+                    if task == Task::Drop && !held && twin && lesson == Lesson::All {
+                        (drop[l], lead[l]) = ((strong, drops.1, drops.2), early);
+                        continue;
+                    }
                     // Like crawling into a patch.
                     if slow && drops.0 > 0.15 && lesson == Lesson::All {
                         rise[l] = climb;
@@ -339,7 +344,9 @@ impl Setup {
         }
         match (window - first) % self.every() {
             // Backing up starts partway through.
-            0 if self.task(l) == Task::Rear => None,
+            0 if self.lead[l] > 0 => None,
+            1 if self.lead[l] > 0 => Some(if self.task(l) == Task::Rear { Way::Ahead } else { Way::Back }),
+            2 if self.lead[l] > 0 && self.task(l) != Task::Rear => None,
             w if w < self.lesson.backs() => Some(Way::Back),
             // The touch comes just before this window. A worm that ignored it would back up for all of it.
             w if w == self.lesson.backs() && self.task(l) != Task::Rear => None,
@@ -352,7 +359,7 @@ impl Setup {
         let mut out = [[0.0; LANES]; 2];
         for l in 0..LANES {
             let (strong, long, first) = self.drop[l];
-            let wait = if self.task(l) == Task::Rear { WINDOW - self.lead[l] } else { 0 };
+            let wait = if self.lead[l] > 0 { WINDOW - self.lead[l] } else { 0 };
             let since = (k + DELAY).checked_sub(SETTLE_STEPS + first * WINDOW + wait);
             let lasts = long == usize::MAX;
             if self.task(l) != Task::Front && (lasts && first == 0 || since.is_some_and(|s| lasts || s % (self.every() * WINDOW) < long)) {
@@ -421,7 +428,7 @@ impl Asks {
         let leaving = |l: usize, i: usize| i > 0 && self.far[i][l] - self.far[i - 1][l] > LEAVING;
         let free = |l: usize| matches!(set.task(l), Task::Salt | Task::Both) && (leaving(l, i) || i > 0 && leaving(l, i - 1));
         let cue: [_; LANES] = std::array::from_fn(|l| set.cue(l, i));
-        self.sharp.push(std::array::from_fn(|l| cue[l].is_none() && !matches!(set.task(l), Task::Tail | Task::Rear)));
+        self.sharp.push(std::array::from_fn(|l| cue[l].is_none() && !matches!(set.task(l), Task::Tail | Task::Rear) && !(set.lead[l] > 0 && (i - set.drop[l].2) % set.every() == 0)));
         self.heed.push(std::array::from_fn(|l| {
             set.task(l) == Task::Rear && i.checked_sub(set.drop[l].2).is_some_and(|w| [set.lesson.backs(), 3].contains(&(w % set.every())))
         }));
@@ -740,6 +747,15 @@ pub fn live(b: &Brain, set: &Setup, seconds: f32) -> Score {
         out.straight -= KINK * 2.0 * (0..PAIR).map(|l| kink.iter().map(|k| k[l] * k[l]).sum::<f32>()).sum::<f32>() / JOINTS as f32 / pairs;
     }
     out
+}
+
+/// How close windows of crawling are to the filmed worms, 1 for exact, and the worst of it joint by joint,
+/// 0 for exact.
+pub(crate) fn likeness(seen: &[&Fit]) -> (f32, f32) {
+    let n = seen.len() as f32;
+    let mut miss = [0.0; JOINTS];
+    seen.iter().for_each(|f| miss.iter_mut().zip(f.miss()).for_each(|(o, m)| *o += m / n));
+    (seen.iter().map(|f| f.shape()).sum::<f32>() / n, -miss.iter().map(|m| m * m).sum::<f32>() / JOINTS as f32)
 }
 
 pub fn plate_of(water: bool) -> Dish<LANES, 1> {
