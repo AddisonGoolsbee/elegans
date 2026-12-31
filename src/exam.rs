@@ -3,7 +3,7 @@
 //! a check nobody picked for.
 use crate::brain::{Anatomy, Brain, DT};
 use crate::dish::Dish;
-use crate::life::{AVB_GAP, Fit, LANES, WINDOW, Way, likeness, plate_of};
+use crate::life::{AVB, Fit, LANES, WINDOW, Way, likeness, plate_of};
 use crate::worm::Worm;
 use rayon::prelude::*;
 
@@ -304,7 +304,7 @@ pub fn exam(a: &Anatomy, genes: &[f32], paper: u32) -> Exam {
         mark("speed after a touch behind", at(quick, 0.5, 0.0), 1.0, 1.3),
         mark("turned around by a touch behind", heeds(&early, 0) - heeds(&alone, 0), 0.0, 0.7),
         mark("the same, 1 s later", heeds(&later, LATER) - heeds(&alone, LATER), 0.0, 1.0),
-        mark("AVB fires less in reverse", fires(0) - fires(1), 0.0, AVB_GAP),
+        mark("AVB fires less in reverse", fires(0) - fires(1), 0.0, AVB[0] - AVB[1]),
         mark("touch neurons at rest", plain.iter().map(|f| f.touch.iter().copied().fold(0.0, f32::max)).fold(0.0, f32::max), 0.6, 0.15),
     ])
 }

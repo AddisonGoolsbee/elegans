@@ -198,7 +198,7 @@ fn rewind(b: &Brain, shots: &[Shot], set: &Setup, aim: &Aim, slopes: &mut Slopes
             }
         }
     }
-    let on_avb = 2.0 * avb * avb_short(fired, asked);
+    let on_avb = avb_off(fired, asked).map(|x| -2.0 * avb * x);
     let on_goal = salt / (steps - late) as f32 / set.count(Task::Salt);
 
     let mut mind = Want::<LANES>::default();
@@ -287,9 +287,8 @@ fn rewind(b: &Brain, shots: &[Shot], set: &Setup, aim: &Aim, slopes: &mut Slopes
         if span.contains(&k) {
             for l in 0..LANES {
                 let Some(way) = asks.way[(k - span.start) / WINDOW][l] else { continue };
-                let sign = if way == Way::Ahead { 1.0 } else { -1.0 };
                 for &i in &b.avb {
-                    mind.level[i][l] += sign * on_avb * 0.5 / (1.0 + now.level[i][l].abs()).powi(2) / (2.0 * WINDOW as f32 * asked[way as usize]);
+                    mind.level[i][l] += on_avb[way as usize] * 0.5 / (1.0 + now.level[i][l].abs()).powi(2) / (2.0 * WINDOW as f32 * asked[way as usize]);
                 }
             }
         }
