@@ -55,7 +55,9 @@ pub enum Lesson {
     Switch,
     /// Find salt too, with drops that last as long as the backing up.
     Hold,
-    /// The same with brief drops. What brains are scored on.
+    /// The same with brief drops, fading salt and touches in front.
+    Fore,
+    /// The same with touches behind. What brains are scored on.
     All,
 }
 
@@ -67,7 +69,8 @@ impl Lesson {
             Lesson::Gaits => [Bare, Bare, Bare, Bare, Drop, Drop, Drop, Drop],
             Lesson::Switch => [Bare, Bare, Drop, Drop, Drop, Drop, Drop, Drop],
             Lesson::Hold => [Bare, Bare, Salt, Salt, Salt, Drop, Drop, Drop],
-            Lesson::All if seed % 2 == 0 => [Bare, Salt, Salt, Fade, Both, Both, Drop, Tail],
+            Lesson::Fore | Lesson::All if seed % 2 == 0 => [Bare, Salt, Salt, Fade, Both, Both, Drop, Tail],
+            Lesson::Fore => [Bare, Salt, Salt, Fade, Both, Front, Drop, Drop],
             Lesson::All => [Bare, Salt, Salt, Fade, Both, Front, Rear, Drop],
         }
     }
@@ -77,7 +80,7 @@ impl Lesson {
         match self {
             Lesson::Gaits => usize::MAX,
             Lesson::Switch => 2,
-            Lesson::Hold | Lesson::All => 1,
+            Lesson::Hold | Lesson::Fore | Lesson::All => 1,
         }
     }
 }
@@ -118,7 +121,7 @@ const STEER: f32 = 0.14;
 /// Closer to the salt than this there is nothing to steer for, mm.
 const THERE: f32 = 0.7;
 
-pub const TERMS: usize = 10;
+pub const TERMS: usize = 11;
 
 /// Means over the dishes each applies to.
 #[derive(Clone, Copy, Default, Debug)]
@@ -145,6 +148,9 @@ pub struct Score {
     pub quiet: f32,
     /// Body lengths per second, headward. Not trained on. Real worms made 0.232.
     pub speed: f32,
+    /// 0 when AVB fires as much each way as recorded ones do, negative otherwise. Only in the total when
+    /// asked for.
+    pub avb: f32,
 }
 
 impl Score {
@@ -153,15 +159,15 @@ impl Score {
     }
 
     pub fn names() -> [&'static str; TERMS] {
-        ["shape", "straight", "salt", "steer", "back", "joints", "turn", "heed", "quiet", "speed"]
+        ["shape", "straight", "salt", "steer", "back", "joints", "turn", "heed", "quiet", "speed", "avb"]
     }
 
     pub fn values(&self) -> [f32; TERMS] {
-        [self.shape, self.straight, self.salt, self.steer, self.back, self.joints, self.turn, self.heed, self.quiet, self.speed]
+        [self.shape, self.straight, self.salt, self.steer, self.back, self.joints, self.turn, self.heed, self.quiet, self.speed, self.avb]
     }
 
-    pub fn from_values([shape, straight, salt, steer, back, joints, turn, heed, quiet, speed]: [f32; TERMS]) -> Self {
-        Self { shape, straight, salt, steer, back, joints, turn, heed, quiet, speed }
+    pub fn from_values([shape, straight, salt, steer, back, joints, turn, heed, quiet, speed, avb]: [f32; TERMS]) -> Self {
+        Self { shape, straight, salt, steer, back, joints, turn, heed, quiet, speed, avb }
     }
 }
 
@@ -222,7 +228,7 @@ pub fn lesson(seed: u32, lesson: Lesson) -> Setup {
         let drops = match lesson {
             Lesson::Gaits => (drops.0, usize::MAX, 0),
             Lesson::Switch | Lesson::Hold => (drops.0, DELAY + lesson.backs() * WINDOW, drops.2),
-            Lesson::All => (weak, drops.1, drops.2),
+            Lesson::Fore | Lesson::All => (weak, drops.1, drops.2),
         };
         let task = lesson.tasks(seed)[l];
         for (l, side) in [(l, side), (l + PAIR, -side)] {
@@ -232,12 +238,12 @@ pub fn lesson(seed: u32, lesson: Lesson) -> Setup {
             match task {
                 Task::Drop | Task::Both => {
                     drop[l] = if task == Task::Drop && held { (drops.0, usize::MAX, drops.2) } else { drops };
-                    if task == Task::Drop && !held && twin && lesson == Lesson::All {
+                    if task == Task::Drop && !held && twin && matches!(lesson, Lesson::Fore | Lesson::All) {
                         (drop[l], lead[l]) = ((strong, drops.1, drops.2), early);
                         continue;
                     }
                     // Like crawling into a patch.
-                    if slow && drops.0 > 0.15 && lesson == Lesson::All {
+                    if slow && drops.0 > 0.15 && matches!(lesson, Lesson::Fore | Lesson::All) {
                         rise[l] = climb;
                         drop[l].1 = drop[l].1.saturating_add(climb as usize);
                     }
@@ -405,6 +411,15 @@ impl Setup {
             base * (-self.fade[l] * lost as f32 * DT).exp()
         })
     }
+}
+
+/// How much AVB fires ahead and in reverse, as a share of its range. Mean of 11 worms crawling freely,
+/// measured by `data/neurons.py`. Asking only for the difference lets training jam AVB on for good.
+pub const AVB: [f32; 2] = [0.58, 0.30];
+
+/// How far over that AVB fires each way, from its output summed over each.
+fn avb_off(sum: [f64; 2], asked: [f32; 2]) -> [f32; 2] {
+    std::array::from_fn(|w| (sum[w] / (2.0 * WINDOW as f64 * asked[w] as f64)) as f32 - AVB[w])
 }
 
 /// What each worm is asked to do in each window so far.
@@ -665,6 +680,7 @@ pub fn live(b: &Brain, set: &Setup, seconds: f32) -> Score {
     let mut was = [[0.0f32; LANES]; 2];
     let feelers = b.touch_cells();
     let mut noisy = 0.0f64;
+    let mut avb = [0.0f64; 2];
     for k in 0..steps {
         d.drip = set.drip(k);
         d.salt_base = set.salt(k);
@@ -710,6 +726,9 @@ pub fn live(b: &Brain, set: &Setup, seconds: f32) -> Score {
                 noisy += set.untouched().map(|l| release(w.mind.level[i][l]).powi(2) as f64).sum::<f64>();
             }
             for l in 0..LANES {
+                if let Some(way) = asks.way[i][l] {
+                    avb[way as usize] += b.avb.iter().map(|&i| release(w.mind.level[i][l]) as f64).sum::<f64>();
+                }
                 fits[l].add(at, &w.body.curvature, l);
                 out.speed += w.body.speed[l] / n / LANES as f32;
             }
@@ -739,6 +758,7 @@ pub fn live(b: &Brain, set: &Setup, seconds: f32) -> Score {
     out.back /= asked[1];
     out.turn /= asks.turned();
     out.heed /= asks.heeded();
+    out.avb = -avb_off(avb, asked).iter().map(|x| x * x).sum::<f32>();
     out.quiet = -(noisy / set.calls(&feelers, n) as f64) as f32;
     out.straight -= SPIN * spin / (0.5 * asked[1]);
     for way in [Way::Ahead, Way::Back] {

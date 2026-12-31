@@ -95,7 +95,7 @@ pub fn examine(a: &Anatomy, genes: &[f32], on: Lesson, seeds: std::ops::Range<u3
 
 /// Adam, with a rate that falls along a cosine and a slight pull back to the starting genes.
 /// A score this far under the best means the brain has tipped over, and training goes back.
-const FALL: f32 = 1.5;
+const FALL: f32 = 2.5;
 /// The brain kept is a running average of the ones training steps through, which rides out its jumps.
 const BLEND: f32 = 0.02;
 
@@ -131,8 +131,8 @@ fn score(a: &Anatomy, genes: &[f32], on: Lesson, seconds: f32) -> Score {
     examine(a, genes, on, 1_000_000..1_000_016, seconds)
 }
 
-/// Saves the brain and returns its score.
-fn report(a: &Anatomy, from: &mut Genome, on: Lesson, seconds: f32, clock: std::time::Instant, out: &Path) -> f32 {
+/// Saves the brain and returns its score, with `avb` as the weight of AVB.
+fn report(a: &Anatomy, from: &mut Genome, on: Lesson, seconds: f32, avb: f32, clock: std::time::Instant, out: &Path) -> f32 {
     let s = score(a, &from.genes, on, seconds);
     let parts: Vec<String> = Score::names().iter().zip(s.values()).map(|(n, v)| format!("{n} {v:.2}")).collect();
     println!(
@@ -146,7 +146,7 @@ fn report(a: &Anatomy, from: &mut Genome, on: Lesson, seconds: f32, clock: std::
         from.history.push((from.generation, from.genes.clone()));
     }
     from.write(a, out);
-    s.total(1.0)
+    s.total(1.0) + avb * s.avb
 }
 
 pub fn evolve(a: &Anatomy, mut from: Genome, plan: &Plan, out: &Path) -> Genome {
@@ -180,7 +180,7 @@ pub fn evolve(a: &Anatomy, mut from: Genome, plan: &Plan, out: &Path) -> Genome 
         climb.step(a, &mut from.genes, &slope, g, g);
         from.generation += 1;
         if g % 20 == 0 || g == plan.gens {
-            report(a, &mut from, Lesson::All, plan.seconds, clock, out);
+            report(a, &mut from, Lesson::All, plan.seconds, 0.0, clock, out);
         }
     }
     from
@@ -200,6 +200,8 @@ pub struct Course {
     pub shake: f32,
     /// Weight of finding salt next to crawling well.
     pub seeking: f32,
+    /// Weight of AVB firing less in reverse.
+    pub avb: f32,
     pub lesson: Lesson,
     pub seed: u32,
 }
@@ -209,14 +211,20 @@ pub fn learn(a: &Anatomy, mut from: Genome, plan: &Course, out: &Path) -> Genome
     let mut climb = Climb::new(n, plan.rate, plan.gens);
     let mut rng = Mt::new(plan.seed);
     let clock = std::time::Instant::now();
-    let aim = Aim { price: prices(plan.seeking), keep: plan.keep };
+    let mut aim = Aim { price: prices(plan.seeking), keep: plan.keep };
+
     let mut saved = clock.elapsed();
-    let mut best = (exam(a, &from.genes, 0).grade(), score(a, &from.genes, plan.lesson, plan.seconds).total(1.0), from.genes.clone());
+    let mut best = exam(a, &from.genes, 0).grade();
+    let s = score(a, &from.genes, plan.lesson, plan.seconds);
+    // The best score so far, and what training goes back to when it falls.
+    let mut peak = (s.total(1.0) + plan.avb * s.avb, from.genes.clone());
     from.write(a, &out.with_extension("best"));
-    println!("starts at grade {:.1}, total {:.2}", best.0, best.1);
+    println!("starts at grade {:.1}, total {:.2}", best, peak.0);
     let mut fresh = 0;
     let mut at = from.genes.clone();
     for g in 1..=plan.gens {
+        // The other skills need time to find a new way around AVB.
+        *aim.price.last_mut().unwrap() = plan.avb * (2.0 * g as f32 / plan.gens as f32).min(1.0);
         let seeds: Vec<u32> = (0..plan.dishes).map(|_| rng.next_u32()).collect();
         let slopes: Vec<Vec<f32>> = seeds
             .par_iter()
@@ -244,15 +252,18 @@ pub fn learn(a: &Anatomy, mut from: Genome, plan: &Course, out: &Path) -> Genome
         from.generation += 1;
         if (clock.elapsed() - saved).as_secs() >= 45 || g == plan.gens {
             saved = clock.elapsed();
-            let total = report(a, &mut from, plan.lesson, plan.seconds, clock, out);
+            let total = report(a, &mut from, plan.lesson, plan.seconds, plan.avb, clock, out);
             let grade = exam(a, &from.genes, 0).grade();
             println!("grade {grade:.1}");
-            if grade > best.0 {
-                best = (grade, total, from.genes.clone());
+            if grade > best {
+                best = grade;
                 from.write(a, &out.with_extension("best"));
-            } else if total < best.1 - FALL {
-                from.genes.clone_from(&best.2);
-                at.clone_from(&best.2);
+            }
+            if total > peak.0 {
+                peak = (total, from.genes.clone());
+            } else if total < peak.0 - FALL {
+                from.genes.clone_from(&peak.1);
+                at.clone_from(&peak.1);
                 climb = Climb::new(n, 0.5 * climb.rate, plan.gens);
                 fresh = g;
                 println!("fell too far, back to the best at rate {}", climb.rate);

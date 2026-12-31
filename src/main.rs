@@ -61,6 +61,9 @@ enum Cmd {
         /// Random shift of every gene, in units of its scale, different for every batch of dishes
         #[arg(long, default_value_t = 0.0)]
         shake: f32,
+        /// Weight of AVB firing less in reverse, as recorded
+        #[arg(long, default_value_t = 0.0)]
+        avb: f32,
         /// What to teach: gaits, then switch, hold and all
         #[arg(long, value_enum, default_value = "all")]
         lesson: Lesson,
@@ -127,11 +130,11 @@ fn main() {
             let g = start.map_or_else(|| Genome::start(&a), |p| Genome::read(&a, p));
             evolve(&a, g, &Plan { pairs, gens, sigma, rate, seconds, seeking, seed }, &out);
         }
-        Cmd::Learn { out, from, gens, dishes, rate, seconds, keep, clip, shake, seeking, lesson, seed } => {
+        Cmd::Learn { out, from, gens, dishes, rate, seconds, keep, clip, shake, avb, seeking, lesson, seed } => {
             let a = Anatomy::load();
             let start = if out.exists() { Some(&out) } else { from.as_ref() };
             let g = start.map_or_else(|| Genome::start(&a), |p| Genome::read(&a, p));
-            learn(&a, g, &Course { dishes, gens, rate, seconds, keep, clip, shake, seeking, lesson, seed }, &out);
+            learn(&a, g, &Course { dishes, gens, rate, seconds, keep, clip, shake, avb, seeking, lesson, seed }, &out);
         }
         Cmd::Exam { models, paper } => {
             let a = Anatomy::load();
