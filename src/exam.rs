@@ -118,6 +118,9 @@ const STEADY: usize = 1200;
 /// Steps in one stride.
 const STRIDE: usize = 182;
 const SALT: f32 = 60.0;
+const KINDS: usize = 16;
+/// Steps into a retreat that the later tail touch comes.
+const LATER: usize = 100;
 
 fn salted(x: f32, sigma: f32) -> Plate {
     let mut d = plate_of(false);
@@ -158,18 +161,18 @@ pub fn exam(a: &Anatomy, genes: &[f32], paper: u32) -> Exam {
     // Staggered, so touches and drops land all over the stride.
     let when = |s: u32| 1500 + 45 * s as usize;
     let drip = |s: u32, strong: f32, long: usize| {
-        film(b, plate_of(false), ahead, s, 3000, &move |k, d, _| {
+        film(b, plate_of(false), ahead, s, 3400, &move |k, d, _| {
             d.drip[0] = [if (when(s)..when(s) + long).contains(&k) { strong } else { 0.0 }; LANES]
         })
     };
     let poke = |s: u32, side: usize| {
         film(b, plate_of(false), ahead, 20 + s, 3000, &move |k, _, p| p[side] = [if (when(s)..when(s) + 50).contains(&k) { 1.0 } else { 0.0 }; LANES])
     };
-    // Backing up after a 1 s drop, with or without a touch on the tail as the drop ends.
-    let rear = |s: u32, touched: bool| {
+    // Backing up after a 1 s drop, with or without a touch on the tail some steps after the drop ends.
+    let rear = |s: u32, touch: Option<usize>| {
         film(b, plate_of(false), ahead, 30 + s, 2400, &move |k, d, p| {
             d.drip[0] = [if (when(s) - 100..when(s)).contains(&k) { 0.7 } else { 0.0 }; LANES];
-            p[1] = [if touched && (when(s)..when(s) + 50).contains(&k) { 1.0 } else { 0.0 }; LANES];
+            p[1] = [if touch.is_some_and(|t| (when(s) + t..when(s) + t + 50).contains(&k)) { 1.0 } else { 0.0 }; LANES];
         })
     };
     let fade = |s: u32, rate: f32| {
@@ -177,7 +180,7 @@ pub fn exam(a: &Anatomy, genes: &[f32], paper: u32) -> Exam {
             d.salt_base = [30.0 * (-rate * k.saturating_sub(when(s)).min(400) as f32 * DT).exp(); LANES];
         })
     };
-    let jobs: Vec<(usize, u32)> = (0..12).flat_map(|t| (0..4).map(move |s| (t, s))).collect();
+    let jobs: Vec<(usize, u32)> = (0..KINDS).flat_map(|t| (0..4).map(move |s| (t, s))).collect();
     let mut films: Vec<(usize, Film)> = jobs
         .into_par_iter()
         .map(|(t, s)| {
@@ -203,15 +206,23 @@ pub fn exam(a: &Anatomy, genes: &[f32], paper: u32) -> Exam {
                 8 => fade(s, 0.1),
                 9 => poke(s, 0),
                 10 => poke(s, 1),
-                _ => rear(s % 2, s < 2),
+                11 => rear(s, None),
+                12 => rear(s, Some(0)),
+                13 => rear(s, Some(LATER)),
+                14 => drip(s, 0.7, 500),
+                _ => {
+                    let mut d = salted(5.0, 2.5);
+                    d.drag.iter_mut().flatten().for_each(|x| *x *= 3.0);
+                    film(b, d, fan(0.1), 100 + s, 24000, &|_, _, _| {})
+                }
             };
             (t, f)
         })
         .collect();
     films.sort_by_key(|f| f.0);
-    let mut sets: Vec<Vec<Film>> = (0..12).map(|_| vec![]).collect();
+    let mut sets: Vec<Vec<Film>> = (0..KINDS).map(|_| vec![]).collect();
     films.into_iter().for_each(|(t, f)| sets[t].push(f));
-    let [plain, salt, behind, narrow, edge, weak, strong, held, fades, front, back, both] = sets.try_into().ok().unwrap();
+    let [plain, salt, behind, narrow, edge, weak, strong, held, fades, front, back, alone, early, later, long, grippy] = sets.try_into().ok().unwrap();
     // Windows of steady crawling, and of backing up from repellent that stays.
     let gait = |f: &[Film], way: usize, windows: usize| {
         let seen: Vec<&Fit> = f.iter().flat_map(|f| f.fits[way][..windows].as_flattened()).collect();
@@ -241,7 +252,13 @@ pub fn exam(a: &Anatomy, genes: &[f32], paper: u32) -> Exam {
         .collect();
     let late = |f: &Film, l: usize| (21000..24000).step_by(20).map(|k| f.far(l, k, 1.95)).sum::<f32>() / 150.0;
     // Ahead again a second after the touch began. About a quarter of worms haven't started backing up by then.
-    let heeds = |f: &[Film]| mean(&every(f, &|f, l, w| (f.mean_speed(l, w + 100, w + 150) > 0.0) as u8 as f32));
+    let heeds = |f: &[Film], t: usize| mean(&every(f, &|f, l, w| (f.mean_speed(l, w + t + 100, w + t + 150) > 0.0) as u8 as f32));
+    // Worms of one batch crawl nearly in step, so each batch gets its drop at one point of the stride.
+    let worst = strong.iter().enumerate().map(|(s, f)| share((0..LANES).map(|l| f.backing(l, when(s as u32), when(s as u32) + 600) > 0.5))).fold(1.0, f32::min);
+    let sharp: Vec<f32> = every(&strong, &|f, l, w| (f.facing(l, w + 800) - f.facing(l, w - STRIDE)).to_degrees());
+    let sharp: Vec<bool> = sharp.into_iter().filter(|t| t.abs() > 90.0).map(|t| t < 0.0).collect();
+    // Filmed worms made 69% of sharp turns toward the belly.
+    let lopsided = if sharp.is_empty() { 1.0 } else { (share(sharp.into_iter()) - 0.69).abs() };
     let quick: Vec<f32> = every(&back, &|f, l, w| f.mean_speed(l, w, w + 100) / f.mean_speed(l, w - 400, w).max(0.05));
     let mark = |name, value, nothing, everything| Mark { name, value, scale: (nothing, everything) };
     Exam(vec![
@@ -250,13 +267,17 @@ pub fn exam(a: &Anatomy, genes: &[f32], paper: u32) -> Exam {
         mark("every joint right", ahead.1 + reverse.1, -0.15, -0.01),
         mark("crawl straight, deg/s", mean(&drift).abs(), 3.0, 0.5),
         mark("find salt", reach(&salt), 0.5, 1.0),
+        mark("find salt on a grippy plate", reach(&grippy), 0.3, 1.0),
         mark("find salt behind repellent", reach(&behind), 0.3, 1.0),
         mark("stay at a narrow drop", share(worms(&narrow).map(|(f, l)| late(f, l) < 4.5)), 0.5, 1.0),
         mark("how close it stays, mm", at(worms(&narrow).map(|(f, l)| late(f, l)).collect(), 0.5, 9.0), 1.6, 0.6),
         mark("crawl into a patch", share(worms(&edge).map(|(f, l)| f.dose[l] > 0.5)), 0.2, 0.0),
         mark("back up from a weak drop", backs(&weak), 0.2, 1.0),
         mark("back up from a strong drop", backs(&strong), 0.6, 1.0),
+        mark("the same, worst point of the stride", worst, 0.4, 1.0),
         mark("turn after it, deg", at(every(&strong, &|f, l, w| turn(f, l, w, w + 800)), 0.5, 0.0), 30.0, 120.0),
+        mark("turn over 45 deg after 5 s of it", mean(&every(&long, &|f, l, w| (turn(f, l, w, w + 1300) > 45.0) as u8 as f32)), 0.4, 1.0),
+        mark("belly turns, share off from real", lopsided, 0.31, 0.1),
         mark("keep backing up while it lasts", share(worms(&held).map(|(f, l)| f.mean_speed(l, 1700, 2300) < -0.1)), 0.5, 1.0),
         mark("go ahead with both ends in it", share(worms(&held).map(|(f, l)| f.mean_speed(l, 2900, 3500) > 0.1)), 0.5, 1.0),
         mark("back up when salt fades", backs(&fades), 0.3, 1.0),
@@ -266,8 +287,9 @@ pub fn exam(a: &Anatomy, genes: &[f32], paper: u32) -> Exam {
         mark("turn when salt fades, deg", at(every(&fades, &|f, l, w| turn(f, l, w, w + 900)), 0.5, 0.0), 30.0, 140.0),
         mark("back up when touched in front", backs(&front), 0.3, 1.0),
         mark("turn after that, deg", at(every(&front, &|f, l, w| turn(f, l, w, w + 600)), 0.5, 180.0), 120.0, 40.0),
-        mark("speed after a touch behind", at(quick, 0.5, 0.0), 0.5, 1.0),
-        mark("turned around by a touch behind", heeds(&both[..2]) - heeds(&both[2..]), 0.0, 0.7),
+        mark("speed after a touch behind", at(quick, 0.5, 0.0), 1.0, 1.3),
+        mark("turned around by a touch behind", heeds(&early, 0) - heeds(&alone, 0), 0.0, 0.7),
+        mark("the same, 1 s later", heeds(&later, LATER) - heeds(&alone, LATER), 0.0, 1.0),
         mark("touch neurons at rest", plain.iter().map(|f| f.touch.iter().copied().fold(0.0, f32::max)).fold(0.0, f32::max), 0.6, 0.15),
     ])
 }
