@@ -99,6 +99,8 @@ const FALL: f32 = 2.5;
 /// How far behavior may slip from its best while neurons are taught to fire as recorded: they get full steps down to
 /// the first and none past the second, so the crawl has time to find a new way around them.
 const SLIP: [f32; 2] = [0.5, 2.5];
+/// How far off the neurons are when teaching them starts to ease.
+const NEAR: f32 = 0.15;
 /// What neurons firing as recorded is worth next to behavior, when judging how far training has come.
 const WORTH: f32 = 3.0;
 /// The brain kept is a running average of the ones training steps through, which rides out its jumps.
@@ -220,7 +222,7 @@ pub fn learn(a: &Anatomy, mut from: Genome, plan: &Course, out: &Path) -> Genome
     let aim = Aim { price: prices(plan.seeking), keep: plan.keep };
     let on_cells = Aim { price: std::array::from_fn(|i| if i == TERMS - 1 { 1.0 } else { 0.0 }), keep: plan.keep };
     let mut climb_cells = Climb::new(n, 0.0, plan.gens);
-    let extra = if plan.cells > 0.0 { plan.dishes / 4 } else { 0 };
+    let extra = if plan.cells > 0.0 { (plan.dishes / 4).max(1) } else { 0 };
     let mut push = 0.0;
     let worth = |s: &Score| s.total(1.0) + if plan.cells > 0.0 { WORTH * s.cells } else { 0.0 };
 
@@ -236,8 +238,10 @@ pub fn learn(a: &Anatomy, mut from: Genome, plan: &Course, out: &Path) -> Genome
     let mut at = from.genes.clone();
     for g in 1..=plan.gens {
         if plan.cells > 0.0 && g % 20 == 1 {
-            let slip = good - score(a, &at, plan.lesson, plan.seconds).total(1.0);
-            push = ((SLIP[1] - slip) / (SLIP[1] - SLIP[0])).clamp(0.0, 1.0);
+            let now = score(a, &at, plan.lesson, plan.seconds);
+            let slip = good - now.total(1.0);
+            // Its steps don't shrink with the slope, so near the goal they would only shake the crawl.
+            push = ((SLIP[1] - slip) / (SLIP[1] - SLIP[0])).clamp(0.0, 1.0) * (-now.cells / NEAR).min(1.0);
         }
         let seeds: Vec<u32> = (0..plan.dishes + extra).map(|_| rng.next_u32()).collect();
         let slopes: Vec<Vec<f32>> = seeds
