@@ -13,7 +13,7 @@ It does six things so far, each checked against filmed worms or with the sense b
 - Backs up and turns when the taste of salt fades, which brings it back to salt it has passed.
 - Backs away from a poke on the front half, and goes forward from a long one on the back half.
 
-It can't smell or eat yet. It wants ever more salt, where real worms look for the level they grew up with. It circles the salt about 1 mm out instead of settling on it. A poke of half a second on the tail rarely stops it backing up, and one while it crawls doesn't speed it up. Killing AVB barely slows it, where real worms lose about half their speed. Its sharp turns are all nearly the same size and always toward the belly, where real ones vary. Skills come back one at a time, each once the ones before it hold up.
+It can't smell or eat yet. It wants ever more salt, where real worms look for the level they grew up with. It circles the salt about 1 mm out instead of settling on it. A poke of half a second on the tail rarely stops it backing up, and one while it crawls doesn't speed it up. Killing AVB barely slows it, where real worms lose about half their speed. It moves right with the wrong neurons: what 62 other kinds of neuron do when it backs up doesn't match brain recordings of real worms at all (correlation -0.04, `examples/recorded.rs`). Its sharp turns are all nearly the same size and always toward the belly, where real ones vary. Skills come back one at a time, each once the ones before it hold up.
 
 ### Real, guessed and missing
 
@@ -61,4 +61,5 @@ target/release/elegans v1 train  # evolve a new one, about a minute
 - Drag: [Boyle, Berri and Cohen 2012](https://doi.org/10.3389/fncom.2012.00010)
 - Crawling and backing up: 19 recordings from the [Open Worm Movement Database](https://zenodo.org/communities/open-worm-movement-database), Schafer lab
 - Steering: [Iino and Yoshida 2009](https://doi.org/10.1523/JNEUROSCI.3633-08.2009)
+- Brain activity: 40 crawling worms, [Atanas, Kim et al. 2023](https://zenodo.org/records/19388374), measured by `data/neurons.py`
 - Killing neurons: [Roberts et al. 2016](https://doi.org/10.7554/eLife.12572). Its neuron ablation results are kept out of training and used as the test.
