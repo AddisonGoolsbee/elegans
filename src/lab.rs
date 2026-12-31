@@ -1,8 +1,8 @@
 //! Experiments on a finished worm, set up like the published ones.
 use crate::body::{JOINTS, Wave};
-use crate::brain::{Anatomy, Brain, DT, Sense};
+use crate::brain::{Anatomy, Brain, DT, NEURONS, Sense};
 use crate::lanes::F;
-use crate::life::{LANES, Score, live, plate_of, setup};
+use crate::life::{KNOWN, LANES, Score, live, plate_of, setup};
 use crate::dish::Dish;
 use crate::worm::Worm;
 use rayon::prelude::*;
@@ -156,12 +156,6 @@ pub const ABLATIONS: [(&str, [f32; 2], [f32; 2], [f32; 2]); 5] = [
     ("AVE", [0.264, 0.256], [0.165, 0.160], [0.235, 0.211]),
 ];
 
-pub fn class_members(a: &Anatomy, class: &str) -> Vec<usize> {
-    let v: Vec<usize> = (0..a.neurons.len()).filter(|&i| a.neurons[i].class == class).collect();
-    assert!(!v.is_empty(), "no class {class}");
-    v
-}
-
 #[derive(Serialize)]
 pub struct Ablation {
     pub class: String,
@@ -196,27 +190,37 @@ pub struct Report {
     pub slowing: Vec<Slowing>,
 }
 
+/// What killing each class does to the crawl, and to backing up from repellent that stays.
+pub fn ablations(a: &Anatomy, genes: &[f32]) -> Vec<Ablation> {
+    let (b, agar) = (a.compile(genes), plate_of(false));
+    let mut foul = plate_of(false);
+    foul.drip[0] = [0.7; LANES];
+    let both = |dead: &[usize]| [&agar, &foul].map(|d| gait(&b, d, dead, 0.5, 30.0, 4));
+    let [normal, fled] = both(&[]);
+    let change = |x: f32, y: f32| x.abs() / y.abs().max(1e-6) - 1.0;
+    ABLATIONS
+        .iter()
+        .map(|(class, hz, fwd, rev)| {
+            let [g, r] = both(&a.members(class));
+            Ablation {
+                class: class.to_string(),
+                simulated: [change(g.hz, normal.hz), change(g.forward, normal.forward), change(r.reverse, fled.reverse)],
+                real: [hz, fwd, rev].map(|v| change(v[1], v[0])),
+            }
+        })
+        .collect()
+}
+
 pub fn report(a: &Anatomy, generation: usize, genes: &[f32]) -> Report {
     let b = a.compile(genes);
     let agar = plate_of(false);
     let normal = gait(&b, &agar, &[], 0.5, 70.0, 8);
     let water = gait(&b, &plate_of(true), &[], 0.5, 70.0, 8);
-    let change = |x: f32, y: f32| x.abs() / y.abs().max(1e-6) - 1.0;
-    let ablations = ABLATIONS
-        .iter()
-        .map(|(class, hz, fwd, rev)| {
-            let g = gait(&b, &agar, &class_members(a, class), 0.5, 70.0, 8);
-            Ablation {
-                class: class.to_string(),
-                simulated: [change(g.hz, normal.hz), change(g.forward, normal.forward), change(g.reverse, normal.reverse)],
-                real: [hz, fwd, rev].map(|v| change(v[1], v[0])),
-            }
-        })
-        .collect();
+    let ablations = ablations(a, genes);
     let mut lawn = plate_of(false);
     lawn.lawn[0].radius = [20.0; LANES];
     lawn.lawn[0].density = [0.9; LANES];
-    let cells = |cs: &[&str]| cs.iter().flat_map(|c| class_members(a, c)).collect::<Vec<_>>();
+    let cells = |cs: &[&str]| cs.iter().flat_map(|c| a.members(c)).collect::<Vec<_>>();
     let slowing = [("Intact", vec![]), ("No dopamine cells", cells(&["CEP", "ADE", "PDE"])), ("No serotonin cells", cells(&["NSM", "ADF", "HSN"]))]
         .into_iter()
         .map(|(worm, dead)| {
@@ -267,4 +271,79 @@ impl Report {
             println!("{:20} full {:.2}  starved {:.2}", x.worm, x.full, x.starved);
         }
     }
+}
+
+/// Seconds calcium lags firing by. A guess for the sensor the recorded worms carried.
+const LAG: f32 = 1.0;
+
+/// How much more a class fires ahead than backing up, as a share of its range.
+pub struct Firing {
+    pub class: String,
+    pub ours: f32,
+    pub real: f32,
+    /// Standard error of `real`.
+    pub error: f32,
+}
+
+/// Every class with recordings in at least 10 real worms (`data/neurons.csv`).
+pub fn recorded(a: &Anatomy, genes: &[f32]) -> Vec<Firing> {
+    let b = a.compile(genes);
+    let runs: Vec<(Vec<f32>, f32)> = (0..8u32).into_par_iter().map(|seed| {
+        let set = setup(4_000_000 + seed);
+        let mut d = set.dish.clone();
+        let mut w = Worm::new([0.0; LANES], [0.0; LANES], set.heading, &d, seed);
+        let (mut glow, mut film, mut way) = (vec![[0.0f32; LANES]; NEURONS], vec![], vec![]);
+        for k in 0..6000 {
+            (d.drip, d.salt_base, w.poke) = (set.drip(k), set.salt(k), set.touch(k));
+            w.step(&b, &d);
+            for i in 0..NEURONS {
+                (0..LANES).for_each(|l| glow[i][l] += DT / LAG * (w.mind.fire[i][l] - glow[i][l]));
+            }
+            if k >= 500 && k % 60 == 0 {
+                film.push(glow.clone());
+                way.push(w.body.speed);
+            }
+        }
+        let (mut gap, mut worms) = (vec![0.0f32; NEURONS], 0.0);
+        for l in 0..LANES {
+            let goes = |s: &[f32; LANES], back: bool| if back { s[l] < -0.02 } else { s[l] > 0.02 };
+            let count = |back: bool| way.iter().filter(|s| goes(s, back)).count();
+            if count(true) < 5 || count(false) < 5 {
+                continue;
+            }
+            worms += 1.0;
+            for i in 0..NEURONS {
+                let mut s: Vec<f32> = film.iter().map(|f| f[i][l]).collect();
+                s.sort_by(f32::total_cmp);
+                let (lo, hi) = (s[s.len() / 50], s[s.len() - 1 - s.len() / 50]);
+                let mean = |back: bool| {
+                    film.iter().zip(&way).filter(|(_, s)| goes(s, back))
+                        .map(|(f, _)| ((f[i][l] - lo) / (hi - lo).max(1e-6)).clamp(0.0, 1.0)).sum::<f32>() / count(back) as f32
+                };
+                gap[i] += mean(false) - mean(true);
+            }
+        }
+        (gap, worms)
+    }).collect();
+    let worms: f32 = runs.iter().map(|r| r.1).sum::<f32>().max(1.0);
+    include_str!("../data/neurons.csv").lines().skip(1).filter_map(|row| {
+        let v: Vec<&str> = row.split(',').collect();
+        let n = |i: usize| v[i].parse::<f32>().unwrap();
+        a.classes.iter().any(|c| c == v[0]).then(|| {
+            let cells = a.members(v[0]);
+            let ours = runs.iter().flat_map(|r| cells.iter().map(|&i| r.0[i])).sum::<f32>() / worms / cells.len() as f32;
+            Firing { class: v[0].into(), ours, real: n(2) - n(3), error: n(4) / n(1).sqrt() }
+        })
+    }).collect()
+}
+
+/// Correlation of ours with real ones over the classes nobody trained on, how many of those that clearly
+/// change go the right way, and how many there are.
+pub fn untaught(all: &[Firing]) -> (f32, usize, usize) {
+    let rest: Vec<_> = all.iter().filter(|f| KNOWN.iter().all(|k| k.0 != f.class)).collect();
+    let mean = |g: &dyn Fn(&Firing) -> f32| rest.iter().map(|f| g(f)).sum::<f32>() / rest.len() as f32;
+    let (x, y) = (mean(&|f| f.ours), mean(&|f| f.real));
+    let r = mean(&|f| (f.ours - x) * (f.real - y)) / (mean(&|f| (f.ours - x).powi(2)) * mean(&|f| (f.real - y).powi(2))).sqrt();
+    let clear: Vec<_> = rest.iter().filter(|f| f.real.abs() > 3.0 * f.error).collect();
+    (r, clear.iter().filter(|f| f.ours * f.real > 0.0).count(), clear.len())
 }

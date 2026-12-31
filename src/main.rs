@@ -61,9 +61,9 @@ enum Cmd {
         /// Random shift of every gene, in units of its scale, different for every batch of dishes
         #[arg(long, default_value_t = 0.0)]
         shake: f32,
-        /// Weight of AVB firing less in reverse, as recorded
+        /// How fast to teach ten kinds of neuron to fire as recorded, next to the rate
         #[arg(long, default_value_t = 0.0)]
-        avb: f32,
+        cells: f32,
         /// What to teach: gaits, then switch, hold and all
         #[arg(long, value_enum, default_value = "all")]
         lesson: Lesson,
@@ -130,21 +130,35 @@ fn main() {
             let g = start.map_or_else(|| Genome::start(&a), |p| Genome::read(&a, p));
             evolve(&a, g, &Plan { pairs, gens, sigma, rate, seconds, seeking, seed }, &out);
         }
-        Cmd::Learn { out, from, gens, dishes, rate, seconds, keep, clip, shake, avb, seeking, lesson, seed } => {
+        Cmd::Learn { out, from, gens, dishes, rate, seconds, keep, clip, shake, cells, seeking, lesson, seed } => {
             let a = Anatomy::load();
             let start = if out.exists() { Some(&out) } else { from.as_ref() };
             let g = start.map_or_else(|| Genome::start(&a), |p| Genome::read(&a, p));
-            learn(&a, g, &Course { dishes, gens, rate, seconds, keep, clip, shake, avb, seeking, lesson, seed }, &out);
+            learn(&a, g, &Course { dishes, gens, rate, seconds, keep, clip, shake, cells, seeking, lesson, seed }, &out);
         }
         Cmd::Exam { models, paper } => {
             let a = Anatomy::load();
             let all: Vec<_> = models.iter().map(|m| exam(&a, &Genome::read(&a, m).genes, paper)).collect();
             println!("{:34}{}  none to full marks", "", models.iter().map(|m| format!("{:>16}", m.file_stem().unwrap().to_string_lossy())).collect::<String>());
-            for (i, m) in all[0].0.iter().enumerate() {
-                let row: String = all.iter().map(|e| format!("{:9.2} ({:3.0}%)", e.0[i].value, 100.0 * e.0[i].credit())).collect();
-                println!("{:34}{row}  {} to {}", m.name, m.scale.0, m.scale.1);
+            let mut first = 0;
+            for (k, (skill, _)) in all[0].skills().iter().enumerate() {
+                println!("{:34}{}", skill.to_uppercase(), all.iter().map(|e| format!("{:14.0}%", 100.0 * e.skills()[k].1)).collect::<String>());
+                for (i, m) in all[0].0.iter().enumerate().skip(first).take_while(|(_, m)| m.skill == *skill) {
+                    first = i + 1;
+                    let row: String = all.iter().map(|e| format!("{:9.2} ({:3.0}%)", e.0[i].value, 100.0 * e.0[i].credit())).collect();
+                    println!("  {:32}{row}  {} to {}", m.name, m.scale.0, m.scale.1);
+                }
             }
             println!("{:34}{}", "GRADE", all.iter().map(|e| format!("{:15.1}%", e.grade())).collect::<String>());
+            println!("\nNever trained on or graded");
+            for m in &models {
+                let genes = Genome::read(&a, m).genes;
+                let (r, right, clear) = worm::lab::untaught(&worm::lab::recorded(&a, &genes));
+                println!("{}: other neurons match recordings {r:+.2}, {right} of {clear} the right way", m.display());
+                for x in worm::lab::ablations(&a, &genes) {
+                    println!("  {} killed: speed ahead {:+.0}% (real {:+.0}%), back {:+.0}% (real {:+.0}%)", x.class, 100.0 * x.simulated[1], 100.0 * x.real[1], 100.0 * x.simulated[2], 100.0 * x.real[2]);
+                }
+            }
         }
         Cmd::Score { model } => {
             let a = Anatomy::load();

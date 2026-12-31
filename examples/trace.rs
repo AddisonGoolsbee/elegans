@@ -31,7 +31,7 @@ fn main() {
     println!("speed after: untouched {:.3}, touched {:.3}", speed[0], speed[1]);
     let mut v: Vec<(String, f32, f32)> = vec![];
     for c in ["ALM", "AVM", "PLM", "PVM", "FLP", "OLQ", "AVD", "AVE", "AVA", "AVB", "PVC", "RIM", "AIB", "DA", "VA", "DB", "VB"] {
-        let ix = worm::lab::class_members(&a, c);
+        let ix = a.members(c);
         let m = |x: &[f32]| ix.iter().map(|&i| x[i]).sum::<f32>() / ix.len() as f32;
         v.push((c.into(), m(&before), m(&change)));
     }

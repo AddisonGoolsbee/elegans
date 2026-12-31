@@ -16,7 +16,7 @@ fn main() {
                 for k in 0..4000 {
                     (d.drip, d.salt_base, w.poke) = (set.drip(k), set.salt(k), set.touch(k));
                     w.step(&b, &d);
-                    film.push((w.body.speed, std::array::from_fn::<f32, LANES, _>(|l| b.avb.iter().map(|&i| w.mind.fire[i][l]).sum::<f32>() / 2.0)));
+                    film.push((w.body.speed, std::array::from_fn::<f32, LANES, _>(|l| b.known[0].iter().map(|&i| w.mind.fire[i][l]).sum::<f32>() / 2.0)));
                 }
                 for l in (0..LANES).filter(|&l| format!("{:?}", set.task(l)) == task) {
                     for (v, f) in &film[500..] {

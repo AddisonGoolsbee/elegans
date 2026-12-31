@@ -20,7 +20,7 @@ fn slopes_match_small_changes() {
     // An even and an odd batch, which have different tasks. Each asks for everything within 14 s.
     for (dishes, name) in [6, 1]
         .into_iter()
-        .flat_map(|d| ["shape", "straight", "salt", "back", "joints", "turn", "heed", "quiet", "avb"].map(|n| (d, n)))
+        .flat_map(|d| ["shape", "straight", "salt", "back", "joints", "turn", "heed", "quiet", "cells"].map(|n| (d, n)))
     {
         let set = setup(dishes);
         let term = Score::names().iter().position(|n| *n == name).unwrap();

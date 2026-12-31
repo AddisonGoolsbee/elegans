@@ -1,6 +1,7 @@
 //! All 302 neurons with their published wiring. Evolution sets strengths, never connections.
 use crate::body::JOINTS;
 use crate::lanes::{F, Noise, ma, map, release};
+use crate::life::KNOWN;
 use serde::Deserialize;
 use std::collections::HashMap;
 
@@ -382,11 +383,17 @@ impl Anatomy {
         out
     }
 
+    pub fn members(&self, class: &str) -> Vec<usize> {
+        let v: Vec<usize> = (0..self.neurons.len()).filter(|&i| self.neurons[i].class == class).collect();
+        assert!(!v.is_empty(), "no class {class}");
+        v
+    }
+
     pub fn compile(&self, g: &[f32]) -> Brain {
         assert_eq!(g.len(), self.at.len);
         let at = self.at;
         let grow = |v: f32| v.clamp(-4.0, 3.0).exp();
-        let mut b = Brain { avb: ["AVBL", "AVBR"].map(|n| self.neuron(n)), ..Brain::default() };
+        let mut b = Brain { known: KNOWN.iter().map(|k| self.members(k.0)).collect(), ..Brain::default() };
         let mut expected = [0.0f32; NEURONS];
         let mut inputs = vec![vec![]; NEURONS];
         for (k, e) in self.data.chemical.iter().enumerate() {
@@ -496,8 +503,8 @@ pub struct Brain {
     mood_start: Vec<u32>,
     mood: Vec<[(u32, f32); 2]>,
     sense: Vec<(u32, u32, f32)>,
-    /// The two AVB neurons.
-    pub avb: [usize; 2],
+    /// Neurons of each class in `KNOWN`.
+    pub known: Vec<Vec<usize>>,
     feel: Vec<(u32, u32, u32, f32)>,
     /// Per-step adaptation of salt, smell and temperature sense.
     pub adapt: [f32; 3],

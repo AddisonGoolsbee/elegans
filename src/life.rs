@@ -148,9 +148,9 @@ pub struct Score {
     pub quiet: f32,
     /// Body lengths per second, headward. Not trained on. Real worms made 0.232.
     pub speed: f32,
-    /// 0 when AVB fires as much each way as recorded ones do, negative otherwise. Only in the total when
-    /// asked for.
-    pub avb: f32,
+    /// 0 when the `KNOWN` neurons fire as much each way as recorded ones do, negative otherwise. Only in the
+    /// total when asked for.
+    pub cells: f32,
 }
 
 impl Score {
@@ -159,15 +159,15 @@ impl Score {
     }
 
     pub fn names() -> [&'static str; TERMS] {
-        ["shape", "straight", "salt", "steer", "back", "joints", "turn", "heed", "quiet", "speed", "avb"]
+        ["shape", "straight", "salt", "steer", "back", "joints", "turn", "heed", "quiet", "speed", "cells"]
     }
 
     pub fn values(&self) -> [f32; TERMS] {
-        [self.shape, self.straight, self.salt, self.steer, self.back, self.joints, self.turn, self.heed, self.quiet, self.speed, self.avb]
+        [self.shape, self.straight, self.salt, self.steer, self.back, self.joints, self.turn, self.heed, self.quiet, self.speed, self.cells]
     }
 
-    pub fn from_values([shape, straight, salt, steer, back, joints, turn, heed, quiet, speed, avb]: [f32; TERMS]) -> Self {
-        Self { shape, straight, salt, steer, back, joints, turn, heed, quiet, speed, avb }
+    pub fn from_values([shape, straight, salt, steer, back, joints, turn, heed, quiet, speed, cells]: [f32; TERMS]) -> Self {
+        Self { shape, straight, salt, steer, back, joints, turn, heed, quiet, speed, cells }
     }
 }
 
@@ -413,13 +413,33 @@ impl Setup {
     }
 }
 
-/// How much AVB fires ahead and in reverse, as a share of its range. Mean of 11 worms crawling freely,
-/// measured by `data/neurons.py`. Asking only for the difference lets training jam AVB on for good.
-pub const AVB: [f32; 2] = [0.58, 0.30];
+/// How much neurons fire ahead and in reverse, as a share of their range: every class in `data/neurons.csv`
+/// where the two differ by over 0.15.
+pub const KNOWN: [(&str, [f32; 2]); 10] = [
+    ("AVB", [0.58, 0.30]),
+    ("RIB", [0.61, 0.19]),
+    ("RID", [0.47, 0.23]),
+    ("SIB", [0.53, 0.29]),
+    ("RME", [0.51, 0.29]),
+    ("AVA", [0.30, 0.49]),
+    ("AVE", [0.23, 0.50]),
+    ("AIB", [0.30, 0.58]),
+    ("RIM", [0.21, 0.44]),
+    ("ASG", [0.24, 0.44]),
+];
 
-/// How far over that AVB fires each way, from its output summed over each.
-fn avb_off(sum: [f64; 2], asked: [f32; 2]) -> [f32; 2] {
-    std::array::from_fn(|w| (sum[w] / (2.0 * WINDOW as f64 * asked[w] as f64)) as f32 - AVB[w])
+/// Price of a wrong mean level next to a wrong difference between ahead and reverse. At 0 training jams
+/// neurons on for good. At 1 it mends levels and leaves the differences backwards.
+const LEVEL: f32 = 0.5;
+
+/// Minus the squared error of each class, from its mean output summed over each way, and its slope by the
+/// mean output each way.
+fn cells_off(sum: &[[f64; 2]; KNOWN.len()], asked: [f32; 2]) -> [(f32, [f32; 2]); KNOWN.len()] {
+    std::array::from_fn(|c| {
+        let [ahead, back] = std::array::from_fn(|w| (sum[c][w] / (WINDOW as f64 * asked[w] as f64)) as f32 - KNOWN[c].1[w]);
+        let (gap, level) = (ahead - back, 0.5 * (ahead + back));
+        (-gap * gap - LEVEL * level * level, [-2.0 * gap - LEVEL * level, 2.0 * gap - LEVEL * level])
+    })
 }
 
 /// What each worm is asked to do in each window so far.
@@ -680,7 +700,7 @@ pub fn live(b: &Brain, set: &Setup, seconds: f32) -> Score {
     let mut was = [[0.0f32; LANES]; 2];
     let feelers = b.touch_cells();
     let mut noisy = 0.0f64;
-    let mut avb = [0.0f64; 2];
+    let mut fired = [[0.0f64; 2]; KNOWN.len()];
     for k in 0..steps {
         d.drip = set.drip(k);
         d.salt_base = set.salt(k);
@@ -727,7 +747,9 @@ pub fn live(b: &Brain, set: &Setup, seconds: f32) -> Score {
             }
             for l in 0..LANES {
                 if let Some(way) = asks.way[i][l] {
-                    avb[way as usize] += b.avb.iter().map(|&i| release(w.mind.level[i][l]) as f64).sum::<f64>();
+                    for (sum, cells) in fired.iter_mut().zip(&b.known) {
+                        sum[way as usize] += cells.iter().map(|&i| release(w.mind.level[i][l]) as f64).sum::<f64>() / cells.len() as f64;
+                    }
                 }
                 fits[l].add(at, &w.body.curvature, l);
                 out.speed += w.body.speed[l] / n / LANES as f32;
@@ -758,7 +780,7 @@ pub fn live(b: &Brain, set: &Setup, seconds: f32) -> Score {
     out.back /= asked[1];
     out.turn /= asks.turned();
     out.heed /= asks.heeded();
-    out.avb = -avb_off(avb, asked).iter().map(|x| x * x).sum::<f32>();
+    out.cells = cells_off(&fired, asked).iter().map(|c| c.0).sum();
     out.quiet = -(noisy / set.calls(&feelers, n) as f64) as f32;
     out.straight -= SPIN * spin / (0.5 * asked[1]);
     for way in [Way::Ahead, Way::Back] {

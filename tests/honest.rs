@@ -1,6 +1,5 @@
 use worm::brain::{Anatomy, Sense::*};
 use worm::evolve::{Genome, examine};
-use worm::lab::class_members;
 use worm::life::{LANES, Lesson, Score, Task, live, plate_of, setup};
 use worm::worm::Worm;
 
@@ -38,9 +37,9 @@ fn dead_taste_cells_taste_nothing() {
         d.salt[0].tight = [0.1; LANES];
         d.salt[0].peak = [peak; LANES];
         let mut w = Worm::new([0.0; LANES], [0.0; LANES], [0.0; LANES], &d, 1);
-        class_members(&a, "ASEL")
+        a.members("ASEL")
             .into_iter()
-            .chain(class_members(&a, "ASER"))
+            .chain(a.members("ASER"))
             .for_each(|i| w.mind.alive[i] = 0.0);
         (0..1000).for_each(|_| w.step(&b, &d));
         w.body.head

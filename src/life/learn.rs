@@ -113,7 +113,7 @@ fn rewind(b: &Brain, shots: &[Shot], set: &Setup, aim: &Aim, slopes: &mut Slopes
     let z = [0.0f32; LANES];
     let mut d = set.dish.clone();
     let stiff = joint_stiffness();
-    let [shape, straight, salt, steer, back, joints, turn, heed, quiet, _, avb] = aim.price;
+    let [shape, straight, salt, steer, back, joints, turn, heed, quiet, _, cells] = aim.price;
     let feelers = b.touch_cells();
 
     let mut asks = Asks::default();
@@ -190,15 +190,17 @@ fn rewind(b: &Brain, shots: &[Shot], set: &Setup, aim: &Aim, slopes: &mut Slopes
             })
         })
         .collect();
-    let mut fired = [0.0f64; 2];
+    let mut fired = [[0.0f64; 2]; KNOWN.len()];
     for k in span.clone() {
         for l in 0..LANES {
             if let Some(way) = asks.way[(k - span.start) / WINDOW][l] {
-                fired[way as usize] += b.avb.iter().map(|&i| release(shots[k + 1].level[i][l]) as f64).sum::<f64>();
+                for (sum, class) in fired.iter_mut().zip(&b.known) {
+                    sum[way as usize] += class.iter().map(|&i| release(shots[k + 1].level[i][l]) as f64).sum::<f64>() / class.len() as f64;
+                }
             }
         }
     }
-    let on_avb = avb_off(fired, asked).map(|x| -2.0 * avb * x);
+    let on_cells = cells_off(&fired, asked).map(|c| c.1.map(|x| cells * x));
     let on_goal = salt / (steps - late) as f32 / set.count(Task::Salt);
 
     let mut mind = Want::<LANES>::default();
@@ -287,8 +289,10 @@ fn rewind(b: &Brain, shots: &[Shot], set: &Setup, aim: &Aim, slopes: &mut Slopes
         if span.contains(&k) {
             for l in 0..LANES {
                 let Some(way) = asks.way[(k - span.start) / WINDOW][l] else { continue };
-                for &i in &b.avb {
-                    mind.level[i][l] += on_avb[way as usize] * 0.5 / (1.0 + now.level[i][l].abs()).powi(2) / (2.0 * WINDOW as f32 * asked[way as usize]);
+                for (on, class) in on_cells.iter().zip(&b.known) {
+                    for &i in class {
+                        mind.level[i][l] += on[way as usize] * 0.5 / (1.0 + now.level[i][l].abs()).powi(2) / (class.len() as f32 * WINDOW as f32 * asked[way as usize]);
+                    }
                 }
             }
         }
