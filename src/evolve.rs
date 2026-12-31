@@ -200,6 +200,8 @@ pub struct Course {
     pub shake: f32,
     /// Weight of finding salt next to crawling well.
     pub seeking: f32,
+    /// Weight of AVB firing less in reverse.
+    pub avb: f32,
     pub lesson: Lesson,
     pub seed: u32,
 }
@@ -209,7 +211,8 @@ pub fn learn(a: &Anatomy, mut from: Genome, plan: &Course, out: &Path) -> Genome
     let mut climb = Climb::new(n, plan.rate, plan.gens);
     let mut rng = Mt::new(plan.seed);
     let clock = std::time::Instant::now();
-    let aim = Aim { price: prices(plan.seeking), keep: plan.keep };
+    let mut aim = Aim { price: prices(plan.seeking), keep: plan.keep };
+    *aim.price.last_mut().unwrap() = plan.avb;
     let mut saved = clock.elapsed();
     let mut best = (exam(a, &from.genes, 0).grade(), score(a, &from.genes, plan.lesson, plan.seconds).total(1.0), from.genes.clone());
     from.write(a, &out.with_extension("best"));

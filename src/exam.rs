@@ -3,7 +3,7 @@
 //! a check nobody picked for.
 use crate::brain::{Anatomy, Brain, DT};
 use crate::dish::Dish;
-use crate::life::{Fit, LANES, WINDOW, Way, likeness, plate_of};
+use crate::life::{AVB_GAP, Fit, LANES, WINDOW, Way, likeness, plate_of};
 use crate::worm::Worm;
 use rayon::prelude::*;
 
@@ -44,12 +44,14 @@ struct Film {
     fits: [Vec<[Fit; LANES]>; 2],
     /// Mean output of each touch neuron.
     touch: Vec<f32>,
+    /// Output of AVB while crawling ahead and while backing up, summed, and steps of each.
+    avb: [(f32, f32); 2],
 }
 
 fn film(b: &Brain, mut d: Plate, turn: Row, seed: u32, steps: usize, act: &dyn Fn(usize, &mut Plate, &mut [Row; 2])) -> Film {
     let mut w = Worm::new([0.0; LANES], [0.0; LANES], turn, &d, 5000 + seed);
     let cells = b.touch_cells();
-    let mut f = Film { speed: vec![], angle: vec![], center: vec![], head: vec![], dose: [0.0; LANES], touch: vec![0.0; cells.len()], fits: [vec![], vec![]] };
+    let mut f = Film { speed: vec![], angle: vec![], center: vec![], head: vec![], dose: [0.0; LANES], touch: vec![0.0; cells.len()], fits: [vec![], vec![]], avb: [(0.0, 0.0); 2] };
     for k in 0..steps {
         w.poke = [[0.0; LANES]; 2];
         act(k, &mut d, &mut w.poke);
@@ -68,6 +70,14 @@ fn film(b: &Brain, mut d: Plate, turn: Row, seed: u32, steps: usize, act: &dyn F
                 }
                 let now = fits.last_mut().unwrap();
                 (0..LANES).for_each(|l| now[l].add(at, &v.curvature, l));
+            }
+        }
+        for l in 0..LANES {
+            let v = w.body.speed[l];
+            if k >= 1000 && v.abs() > 0.05 {
+                let seen = &mut f.avb[(v < 0.0) as usize];
+                seen.0 += b.avb.iter().map(|&i| w.mind.fire[i][l]).sum::<f32>() / b.avb.len() as f32;
+                seen.1 += 1.0;
             }
         }
         f.touch.iter_mut().zip(&cells).for_each(|(t, &i)| *t += w.mind.fire[i][0] / steps as f32);
@@ -260,6 +270,10 @@ pub fn exam(a: &Anatomy, genes: &[f32], paper: u32) -> Exam {
     // Filmed worms made 69% of sharp turns toward the belly.
     let lopsided = if sharp.is_empty() { 1.0 } else { (share(sharp.into_iter()) - 0.69).abs() };
     let quick: Vec<f32> = every(&back, &|f, l, w| f.mean_speed(l, w, w + 100) / f.mean_speed(l, w - 400, w).max(0.05));
+    let fires = |way: usize| {
+        let all = [&strong, &fades, &front].into_iter().flatten().fold((0.0, 0.0), |s, f| (s.0 + f.avb[way].0, s.1 + f.avb[way].1));
+        all.0 / all.1
+    };
     let mark = |name, value, nothing, everything| Mark { name, value, scale: (nothing, everything) };
     Exam(vec![
         mark("crawl like filmed worms", ahead.0, 0.7, 0.95),
@@ -290,6 +304,7 @@ pub fn exam(a: &Anatomy, genes: &[f32], paper: u32) -> Exam {
         mark("speed after a touch behind", at(quick, 0.5, 0.0), 1.0, 1.3),
         mark("turned around by a touch behind", heeds(&early, 0) - heeds(&alone, 0), 0.0, 0.7),
         mark("the same, 1 s later", heeds(&later, LATER) - heeds(&alone, LATER), 0.0, 1.0),
+        mark("AVB fires less in reverse", fires(0) - fires(1), 0.0, AVB_GAP),
         mark("touch neurons at rest", plain.iter().map(|f| f.touch.iter().copied().fold(0.0, f32::max)).fold(0.0, f32::max), 0.6, 0.15),
     ])
 }

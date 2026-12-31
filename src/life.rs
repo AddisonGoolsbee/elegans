@@ -118,7 +118,7 @@ const STEER: f32 = 0.14;
 /// Closer to the salt than this there is nothing to steer for, mm.
 const THERE: f32 = 0.7;
 
-pub const TERMS: usize = 10;
+pub const TERMS: usize = 11;
 
 /// Means over the dishes each applies to.
 #[derive(Clone, Copy, Default, Debug)]
@@ -145,6 +145,9 @@ pub struct Score {
     pub quiet: f32,
     /// Body lengths per second, headward. Not trained on. Real worms made 0.232.
     pub speed: f32,
+    /// 0 when AVB fires at least as much less in reverse as recorded ones do, negative otherwise. Only in
+    /// the total when asked for.
+    pub avb: f32,
 }
 
 impl Score {
@@ -153,15 +156,15 @@ impl Score {
     }
 
     pub fn names() -> [&'static str; TERMS] {
-        ["shape", "straight", "salt", "steer", "back", "joints", "turn", "heed", "quiet", "speed"]
+        ["shape", "straight", "salt", "steer", "back", "joints", "turn", "heed", "quiet", "speed", "avb"]
     }
 
     pub fn values(&self) -> [f32; TERMS] {
-        [self.shape, self.straight, self.salt, self.steer, self.back, self.joints, self.turn, self.heed, self.quiet, self.speed]
+        [self.shape, self.straight, self.salt, self.steer, self.back, self.joints, self.turn, self.heed, self.quiet, self.speed, self.avb]
     }
 
-    pub fn from_values([shape, straight, salt, steer, back, joints, turn, heed, quiet, speed]: [f32; TERMS]) -> Self {
-        Self { shape, straight, salt, steer, back, joints, turn, heed, quiet, speed }
+    pub fn from_values([shape, straight, salt, steer, back, joints, turn, heed, quiet, speed, avb]: [f32; TERMS]) -> Self {
+        Self { shape, straight, salt, steer, back, joints, turn, heed, quiet, speed, avb }
     }
 }
 
@@ -405,6 +408,16 @@ impl Setup {
             base * (-self.fade[l] * lost as f32 * DT).exp()
         })
     }
+}
+
+/// How much more AVB fires ahead than in reverse, as a share of its range. Mean of 11 worms crawling freely,
+/// measured by `data/neurons.py`.
+pub const AVB_GAP: f32 = 0.29;
+
+/// How far AVB falls short of that, from its output summed over each way of moving.
+fn avb_short(sum: [f64; 2], asked: [f32; 2]) -> f32 {
+    let [ahead, back] = std::array::from_fn(|w| (sum[w] / (2.0 * WINDOW as f64 * asked[w] as f64)) as f32);
+    (AVB_GAP - (ahead - back)).max(0.0)
 }
 
 /// What each worm is asked to do in each window so far.
@@ -665,6 +678,7 @@ pub fn live(b: &Brain, set: &Setup, seconds: f32) -> Score {
     let mut was = [[0.0f32; LANES]; 2];
     let feelers = b.touch_cells();
     let mut noisy = 0.0f64;
+    let mut avb = [0.0f64; 2];
     for k in 0..steps {
         d.drip = set.drip(k);
         d.salt_base = set.salt(k);
@@ -710,6 +724,9 @@ pub fn live(b: &Brain, set: &Setup, seconds: f32) -> Score {
                 noisy += set.untouched().map(|l| release(w.mind.level[i][l]).powi(2) as f64).sum::<f64>();
             }
             for l in 0..LANES {
+                if let Some(way) = asks.way[i][l] {
+                    avb[way as usize] += b.avb.iter().map(|&i| release(w.mind.level[i][l]) as f64).sum::<f64>();
+                }
                 fits[l].add(at, &w.body.curvature, l);
                 out.speed += w.body.speed[l] / n / LANES as f32;
             }
@@ -739,6 +756,7 @@ pub fn live(b: &Brain, set: &Setup, seconds: f32) -> Score {
     out.back /= asked[1];
     out.turn /= asks.turned();
     out.heed /= asks.heeded();
+    out.avb = -avb_short(avb, asked).powi(2);
     out.quiet = -(noisy / set.calls(&feelers, n) as f64) as f32;
     out.straight -= SPIN * spin / (0.5 * asked[1]);
     for way in [Way::Ahead, Way::Back] {

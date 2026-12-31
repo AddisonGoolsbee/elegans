@@ -386,7 +386,7 @@ impl Anatomy {
         assert_eq!(g.len(), self.at.len);
         let at = self.at;
         let grow = |v: f32| v.clamp(-4.0, 3.0).exp();
-        let mut b = Brain::default();
+        let mut b = Brain { avb: ["AVBL", "AVBR"].map(|n| self.neuron(n)), ..Brain::default() };
         let mut expected = [0.0f32; NEURONS];
         let mut inputs = vec![vec![]; NEURONS];
         for (k, e) in self.data.chemical.iter().enumerate() {
@@ -496,6 +496,8 @@ pub struct Brain {
     mood_start: Vec<u32>,
     mood: Vec<[(u32, f32); 2]>,
     sense: Vec<(u32, u32, f32)>,
+    /// The two AVB neurons.
+    pub avb: [usize; 2],
     feel: Vec<(u32, u32, u32, f32)>,
     /// Per-step adaptation of salt, smell and temperature sense.
     pub adapt: [f32; 3],
