@@ -1,4 +1,4 @@
-const LINKS = 25, NEAR = 0.3, USUAL = 2.4, WHOLE = 54, CUTS = 12, FINE = 8, PAST = 6, TRACK = 6000, MARKS = 24;
+const LINKS = 25, NEAR = 0.3, USUAL = 2.4, WHOLE = 54, CUTS = 12, FINE = 8, PAST = 6, TRACK = 6000, MARKS = 24, STRIP = 32;
 
 // Half width along the body of an adult, mm from the nose and mm across.
 const WIDTHS = [[0, 0.0072], [0.012, 0.0112], [0.03, 0.0145], [0.075, 0.021], [0.14, 0.0285], [0.22, 0.034], [0.35, 0.0385], [0.5, 0.04], [0.65, 0.0385], [0.74, 0.0342], [0.80, 0.0265], [0.84, 0.0168], [0.866, 0.0090], [0.895, 0.0052], [0.935, 0.0031], [0.97, 0.0016], [1, 0.0005]];
@@ -30,9 +30,10 @@ float bump(float x, float at, float wide) { float d = (x - at) / wide; return ex
 float grains(vec2 p, float full) {
   vec2 i = floor(p); float high = 0.0;
   for (int x = -1; x <= 1; x++) for (int y = -1; y <= 1; y++) {
-    vec2 c = i + vec2(x, y); float a = hash(c), size = mix(0.22, 0.62, a * a);
+    vec2 c = i + vec2(x, y); if (hash(c + 71.1) >= full) continue;
+    float a = hash(c), size = mix(0.22, 0.62, a * a);
     vec2 d = p - c - 0.5 - 0.42 * (vec2(hash(c + 17.3), hash(c + 41.7)) * 2.0 - 1.0);
-    if (hash(c + 71.1) < full) high = max(high, size * sqrt(max(0.0, 1.0 - dot(d, d) / (size * size))));
+    high = max(high, size * sqrt(max(0.0, 1.0 - dot(d, d) / (size * size))));
   }
   return high;
 }`;
@@ -65,7 +66,7 @@ vec3 agar(vec2 at) {
 }`;
 // The agar's surface: how it catches the light, and its grit. It stays put, so it is drawn once and kept.
 const SURFACE = `${COMMON}
-uniform vec4 marks[${MARKS}]; uniform float kinds[${MARKS}]; uniform int count; uniform vec2 from; uniform float dot_; out vec4 color;
+uniform vec4 marks[${MARKS}]; uniform float kinds[${MARKS}]; uniform int count; uniform vec2 from; uniform float dot_, pixel; out vec4 color;
 float lawn(vec2 at) {
   float on = 0.0;
   for (int i = 0; i < count; i++) if (kinds[i] == 0.0) on = max(on, smoothstep(1.21, 1.10, length(at - marks[i].xy)));
@@ -78,21 +79,28 @@ float relief(vec2 p, float dot_, float food) {
   vec2 along = vec2(0.94 * p.x + 0.34 * p.y, 0.94 * p.y - 0.34 * p.x);
   float rough = smoothstep(0.38, 0.75, swell(p * 2.3 + 40.0)), fine = smoothstep(0.012, 0.004, dot_), finer = smoothstep(0.0050, 0.0016, dot_), calm = mix(0.10, 1.0, smoothstep(0.0004, 0.0020, dot_));
   h += calm * (0.2 + rough) * smoothstep(0.02, 0.006, dot_) * 0.00058 * swell(along * vec2(11.0, 47.0));
-  h += calm * fine * (0.4 + rough + food) * (0.00034 * swell(along * vec2(38.0, 105.0)) + 0.00032 * swell(mat2(0.80, 0.60, -0.60, 0.80) * p * 96.0));
-  h += calm * finer * (0.5 + rough + 2.0 * food) * 0.00015 * swell(mat2(0.54, 0.84, -0.84, 0.54) * p * 310.0);
-  // Short scratches, in patches, broken up so no two look alike.
-  float patch_ = smoothstep(0.52, 0.80, swell(p * 3.3 + 70.0)); vec2 cut = mat2(0.88, -0.47, 0.47, 0.88) * (p + 0.022 * vec2(swell(p * 17.0), swell(p * 17.0 + 5.0)));
-  h += finer * 0.00045 * patch_ * smoothstep(0.35, 0.70, swell(p * 60.0 + 12.0)) * (grains(cut * vec2(21.0, 170.0), 0.22) + 0.6 * grains(cut * vec2(47.0, 290.0) + 9.0, 0.30));
-  // Beads and dust, sharp and small.
-  h += finer * (0.0010 * grains(p * 120.0 + 31.0, 0.0025) + 0.0005 * grains(p * 310.0 + 3.0, 0.009));
-  // Fuzzy flecks of slime and stray bacteria.
-  vec2 bent = p + 0.055 * (vec2(swell(p * 19.0), swell(p * 19.0 + 30.0)) - 0.5) + 0.02 * (vec2(swell(p * 60.0), swell(p * 60.0 + 30.0)) - 0.5);
-  float fleck = grains(bent * 4.2, 0.20);
-  h += calm * fine * 0.0012 * fleck * fleck * swell(p * 48.0);
+  if (fine > 0.0) {
+    h += calm * fine * (0.4 + rough + food) * (0.00034 * swell(along * vec2(38.0, 105.0)) + 0.00032 * swell(mat2(0.80, 0.60, -0.60, 0.80) * p * 96.0));
+    // Fuzzy flecks of slime and stray bacteria.
+    vec2 bent = p + 0.055 * (vec2(swell(p * 19.0), swell(p * 19.0 + 30.0)) - 0.5) + 0.02 * (vec2(swell(p * 60.0), swell(p * 60.0 + 30.0)) - 0.5);
+    float fleck = grains(bent * 4.2, 0.20);
+    h += calm * fine * 0.0012 * fleck * fleck * swell(p * 48.0);
+  }
+  if (finer > 0.0) {
+    h += calm * finer * (0.5 + rough + 2.0 * food) * 0.00015 * swell(mat2(0.54, 0.84, -0.84, 0.54) * p * 310.0);
+    // Beads and dust, sharp and small.
+    h += finer * (0.0010 * grains(p * 120.0 + 31.0, 0.0025) + 0.0005 * grains(p * 310.0 + 3.0, 0.009));
+    // Short scratches, in patches, broken up so no two look alike.
+    float patch_ = smoothstep(0.52, 0.80, swell(p * 3.3 + 70.0));
+    if (patch_ > 0.0) {
+      vec2 cut = mat2(0.88, -0.47, 0.47, 0.88) * (p + 0.022 * vec2(swell(p * 17.0), swell(p * 17.0 + 5.0)));
+      h += finer * 0.00045 * patch_ * smoothstep(0.35, 0.70, swell(p * 60.0 + 12.0)) * (grains(cut * vec2(21.0, 170.0), 0.22) + 0.6 * grains(cut * vec2(47.0, 290.0) + 9.0, 0.30));
+    }
+  }
   return h;
 }
 void main() {
-  vec2 at = from + gl_FragCoord.xy * dot_; float reach = max(0.0010, 0.75 * dot_), food = lawn(at);
+  vec2 at = from + gl_FragCoord.xy * pixel; float reach = max(0.0010, 0.75 * dot_), food = lawn(at);
   float slope = (relief(at - LIGHT * reach, dot_, food) - relief(at + LIGHT * reach, dot_, food)) / (2.0 * reach);
   vec2 bent = at + 0.007 * (vec2(noise(at * 130.0), noise(at * 130.0 + 7.0)) - 0.5);
   float grit = max(grains(bent * 110.0 + 31.0, 0.0012), 0.8 * grains(bent * 240.0 + 3.0, 0.004)), speck = smoothstep(0.012, 0.004, dot_) * smoothstep(0.05, 0.60, grit) * (0.4 + 0.6 * noise(at * 5.0));
@@ -124,7 +132,7 @@ out vec2 q, dir, at, screen; out float r;
 void main() { at = place; q = more.xy; r = more.z; dir = ahead; screen = (place - cam) / (0.5 * field); gl_Position = vec4(screen, 0, 1); }`;
 // Where a spot inside the body is now. Organs are loose: they slide to the inside of a bend and get squeezed along it, each grain a little differently.
 const INNER = `${COMMON}
-uniform sampler2D spine; uniform vec2 cam; uniform float field, plump, time, throat, dot_;
+uniform sampler2D spine; uniform vec2 cam; uniform float field, plump, time, throat, dot_, share;
 void spot(vec2 p, float loose, vec2 own, out vec2 at, out vec2 head) {
   float n = clamp(p.x * ${(LINKS * FINE).toFixed(1)} + ${PAST.toFixed(1)}, 0.0, ${(LINKS * FINE + 2 * PAST).toFixed(1)} - 0.001); int i = int(n);
   vec4 b = mix(texelFetch(spine, ivec2(i, 1), 0), texelFetch(spine, ivec2(i + 1, 1), 0), fract(n));
@@ -145,7 +153,7 @@ void main() {
   float squeeze = 1.0 - 0.16 * more.w * throat * max(0.0, sin(time * 31.0));
   size = max(shape.zw * plump * vec2(1.0, squeeze), 0.9 * dot_);
   float faint = min(1.0, shape.z * shape.w * plump * plump / (size.x * size.y)), soft = max(look.y, 0.6 * dot_);
-  how = vec4(soft / min(size.x, size.y), look.z * faint, look.w * faint, more.y * faint); hollow = more.z;
+  how = vec4(soft / min(size.x, size.y), look.z * faint / sqrt(share), look.w * faint / share, more.y * faint / share); hollow = more.z;
   lit = vec2(dot(LIGHT, u), dot(LIGHT, w));
   l = (vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0 - 1.0) * (size + 1.6 * soft);
   gl_Position = vec4((at + l.x * u + l.y * w - cam) / (0.5 * field), 0, 1);
@@ -178,11 +186,11 @@ void main() {
 
 // Every worm is made afresh. x runs from nose to tail and y from belly to back, in mm.
 function innards() {
-  const blobs = [], cords = [], any = (a, b) => a + (b - a) * Math.random(), some = (list) => list[Math.floor(Math.random() * list.length)];
+  const blobs = [], dust = [], cords = [], any = (a, b) => a + (b - a) * Math.random(), some = (list) => list[Math.floor(Math.random() * list.length)];
   const bell = () => (any(-1, 1) + any(-1, 1) + any(-1, 1)) / 1.7, step = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
   const wander = (...waves) => { const parts = waves.map(([long, size]) => [(2 * Math.PI) / (long * any(0.8, 1.25)), size * any(0.6, 1.2), any(0, 7)]); return (x) => parts.reduce((y, [k, size, from]) => y + size * Math.sin(k * x + from), 0); };
   // deep is how far out of focus it lies, in mm.
-  function blob(x, y, a, b, { tilt = 0, deep = 0, power = 0.2, glow = 0, loose = 1, dim = 0, hollow = 0, pump = 0 } = {}) { blobs.push(x, y, a, b, tilt, 0.00035 + 0.055 * Math.abs(deep), power, glow, loose, dim, hollow, pump); }
+  function blob(x, y, a, b, { tilt = 0, deep = 0, power = 0.2, glow = 0, loose = 1, dim = 0, hollow = 0, pump = 0 } = {}) { (a < 0.0013 ? dust : blobs).push([x, y, a, b, tilt, 0.00035 + 0.055 * Math.abs(deep), power, glow, loose, dim, hollow, pump]); }
   function cord(points, wide, power, { kind = 0, loose = 1, dim = 0, fade = 0.12 } = {}) {
     const n = points.length, patchy = kind === 2 ? () => 1 : ((w) => (i) => Math.max(0.12, 0.75 + w(i / n * (points[n - 1][0] - points[0][0]))))(wander([0.045, 0.30], [0.017, 0.28], [0.007, 0.18]));
     points.forEach(([x, y, w = wide], i) => {
@@ -279,12 +287,13 @@ const gape = wander([0.10, 0.0012], [0.035, 0.0011], [0.013, 0.0005]);
   // Muscle fibres and folds, mostly out of focus.
   for (let i = 0; i < 150; i++) { const x = any(0.05, 0.80), long = any(0.02, 0.07), v = any(-0.92, 0.92), dv = any(-0.10, 0.10); cord(line(x, x + long, (at) => halfWidth(at) * (v + (dv * (at - x)) / long), 0.006), any(0.0006, 0.0014), any(0.02, 0.09), { loose: 0.1, fade: 0.4 }); }
   for (let i = 0; i < 16; i++) { const x = any(0.15, 0.80), long = any(0.03, 0.09), v = any(-0.7, 0.7), curl = wander([0.05, 0.16], [0.02, 0.05]); cord(line(x, x + long, (at) => halfWidth(at) * Math.max(-0.9, Math.min(0.9, v + curl(at))), 0.002), any(0.0008, 0.0013), any(0.12, 0.28), { loose: 0.8, fade: 0.35 }); }
-  return { blobs: new Float32Array(blobs), cords: new Float32Array(cords) };
+  for (let i = dust.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [dust[i], dust[j]] = [dust[j], dust[i]]; }
+  return { blobs: new Float32Array(blobs.flat()), dust: new Float32Array(dust.flat()), cords: new Float32Array(cords) };
 }
 // q.x runs from the nose to the tail and q.y from belly to back, both in mm. The worm lies on its side.
 // Lit from one side, as in Nomarski films: what faces the lamp falls into soft shadow, and what faces away shines.
 const WORM_PIXEL = `${COMMON}${AGAR}
-uniform sampler2D insides;
+uniform sampler2D insides; uniform float shrink;
 float dome(float d) { return sqrt(max(0.0, 1.0 - d * d)); }
 in vec2 q, dir, at, screen; in float r; out vec4 color;
 void main() {
@@ -301,7 +310,7 @@ void main() {
   around.a *= smoothstep(0.034, 0.020, far) * thin;
   if (skin <= 0.0) { color = around; return; }
 
-  vec3 seen = texelFetch(insides, ivec2(gl_FragCoord.xy), 0).xyz;
+  vec3 seen = texture(insides, gl_FragCoord.xy * shrink / vec2(textureSize(insides, 0))).xyz;
   float depth = max(-far, 0.0), v = clamp(1.0 + far / max(girth, 1e-4), 0.0, 1.0), thick = dome(v) * girth / 0.04;
   float shade = dark * (0.66 * exp(-pow(depth / max(0.0060 * thin, dot_), 2.0)) + 0.44 * exp(-depth / (0.0135 * thin)));
   float line = max(0.0017 * mix(0.6, 1.0, thin), 0.6 * dot_), shine = bright * (0.62 * exp(-pow((depth - 0.7 * line) / line, 2.0)) + 0.10 * exp(-depth / 0.009));
@@ -331,7 +340,7 @@ void main() {
 }`;
 
 export function dishView(canvas) {
-  const gl = canvas.getContext("webgl2", { antialias: true, alpha: false });
+  const gl = canvas.getContext("webgl2", { antialias: false, alpha: false });
   if (!gl) throw new Error("the dish needs WebGL 2");
   function program(vertex, pixel) {
     const p = gl.createProgram();
@@ -368,9 +377,9 @@ export function dishView(canvas) {
     sizes.reduce((from, n, i) => { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, n, gl.FLOAT, false, stride * 4, from * 4); gl.vertexAttribDivisor(i, each); return from + n; }, 0);
     return { vao, count: data.length / stride };
   }
-  const organs = innards(), round = loaded(organs.blobs, [4, 4, 4], 1), long = loaded(organs.cords, [4, 4, 2], 0);
+  const organs = innards(), round = loaded(organs.blobs, [4, 4, 4], 1), tiny = loaded(organs.dust, [4, 4, 4], 1), long = loaded(organs.cords, [4, 4, 2], 0);
   const spine = gl.createTexture(), bones = new Float32Array(ROWS * 8), insides = gl.createTexture(), paint = gl.createFramebuffer();
-  let plump = 1, painted = 0;
+  let plump = 1, painted = 0, shrink = 1;
   gl.bindTexture(gl.TEXTURE_2D, spine); gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA32F, ROWS, 2);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
   // Everything inside adds up, as it does when light passes through all of it.
@@ -379,14 +388,18 @@ export function dishView(canvas) {
     if (painted !== canvas.width) {
       painted = canvas.width; gl.bindTexture(gl.TEXTURE_2D, insides);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, painted, painted, 0, gl.RGBA, gl.HALF_FLOAT, null);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, insides, 0);
     }
+    // Nothing in there is sharper than 0.4 microns, so up close it needs fewer pixels.
+    const dot = Math.max(field / canvas.width, 0.0004), few = Math.max(0.12, Math.min(1, 0.0014 / dot));
+    shrink = field / canvas.width / dot;
+    gl.viewport(0, 0, painted * shrink, painted * shrink);
     gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); gl.blendFunc(gl.ONE, gl.ONE); gl.bindTexture(gl.TEXTURE_2D, spine);
-    for (const [kind, { vao, count }] of [[cord, long], [blob, round]]) {
+    for (const [kind, { vao, count }, share] of [[cord, long, 1], [blob, round, 1], [blob, tiny, few]]) {
       const at = use(kind);
-      gl.uniform1f(at.plump, plump); gl.uniform1f(at.time, time); gl.uniform1f(at.throat, throat); gl.uniform1f(at.dot_, field / canvas.width); gl.bindVertexArray(vao);
-      if (kind === blob) gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, count); else gl.drawArrays(gl.TRIANGLE_STRIP, 0, count);
+      gl.uniform1f(at.plump, plump); gl.uniform1f(at.time, time); gl.uniform1f(at.dot_, dot); gl.bindVertexArray(vao);
+      if (kind === blob) { gl.uniform1f(at.throat, throat); gl.uniform1f(at.share, share); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, Math.round(count * share)); } else gl.drawArrays(gl.TRIANGLE_STRIP, 0, count);
     }
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   }
@@ -438,10 +451,13 @@ export function dishView(canvas) {
   function use({ p, at }) { gl.useProgram(p); if (at.cam) gl.uniform2f(at.cam, ...cam); if (at.field) gl.uniform1f(at.field, field); return at; }
 
   // The surface wraps around its texture, so a moving camera only needs the strips that just came into view.
+  // During a zoom the last one is stretched, and drawn again only when it no longer covers the view or gets too coarse, at half detail until the zoom settles.
   const surface = gl.createTexture(), press = gl.createFramebuffer();
-  let kept = { size: 0 };
+  let kept = { size: 0, field: 0 };
   function agar(marks) {
-    const size = canvas.width + 4, dot = field / canvas.width, food = marks.filter((m) => m.kind === 0).map((m) => [m.x, m.y]).join(), x = Math.floor(cam[0] / dot - size / 2), y = Math.floor(cam[1] / dot - size / 2);
+    const still = Math.abs(want / field - 1) < 0.03, keep = field <= kept.field && field >= kept.field * (still ? 0.94 : 0.6) && (kept.sharp || !still);
+    const sharp = keep ? kept.sharp : still, made = keep ? kept.field : still || field < kept.field ? Math.max(want, field) : Math.max(want, 1.25 * field);
+    const wide = Math.round(canvas.width * (sharp ? 1 : 0.5)), size = wide + STRIP + 4, dot = made / wide, food = marks.filter((m) => m.kind === 0).map((m) => [m.x, m.y]).join(), [x, y] = cam.map((c) => STRIP * Math.floor((c / dot - wide / 2 - 2) / STRIP));
     gl.bindFramebuffer(gl.FRAMEBUFFER, press); gl.bindTexture(gl.TEXTURE_2D, surface);
     if (kept.size !== size) {
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, size, size, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
@@ -454,13 +470,13 @@ export function dishView(canvas) {
       if (dx) strips.push([dx > 0 ? x + size - dx : x, y, Math.abs(dx), size]);
       if (dy) strips.push([x, dy > 0 ? y + size - dy : y, size, Math.abs(dy)]);
     }
-    kept = { size, dot, food, x, y };
+    kept = { size, dot, food, x, y, field: made, sharp };
     if (strips.length) {
-      const at = use(lay); light(at, marks); gl.uniform1f(at.dot_, dot);
+      const at = use(lay); light(at, marks); gl.uniform1f(at.dot_, made / canvas.width); gl.uniform1f(at.pixel, dot);
       gl.viewport(0, 0, size, size); gl.enable(gl.SCISSOR_TEST); gl.bindVertexArray(blank);
-      for (const [l, b, wide, tall] of strips) for (let i = Math.floor(l / size); i * size < l + wide; i++) for (let j = Math.floor(b / size); j * size < b + tall; j++) {
+      for (const [l, b, long, tall] of strips) for (let i = Math.floor(l / size); i * size < l + long; i++) for (let j = Math.floor(b / size); j * size < b + tall; j++) {
         const x0 = Math.max(l, i * size), y0 = Math.max(b, j * size);
-        gl.scissor(x0 - i * size, y0 - j * size, Math.min(l + wide, (i + 1) * size) - x0, Math.min(b + tall, (j + 1) * size) - y0);
+        gl.scissor(x0 - i * size, y0 - j * size, Math.min(l + long, (i + 1) * size) - x0, Math.min(b + tall, (j + 1) * size) - y0);
         gl.uniform2f(at.from, i * size * dot, j * size * dot); gl.drawArrays(gl.TRIANGLES, 0, 3);
       }
       gl.disable(gl.SCISSOR_TEST);
@@ -506,7 +522,7 @@ export function dishView(canvas) {
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
       if (field > 4 && trail.length > 2) { use(track); gl.drawArrays(gl.TRIANGLE_STRIP, 0, route()); }
       gl.bindTexture(gl.TEXTURE_2D, insides);
-      at = use(skin); light(at, marks); gl.uniform1f(at.time, time);
+      at = use(skin); light(at, marks); gl.uniform1f(at.time, time); gl.uniform1f(at.shrink, shrink);
       gl.bindVertexArray(flesh.vao); gl.drawElements(gl.TRIANGLES, order.length, gl.UNSIGNED_SHORT, 0);
 
       if (ring && (ring.t += dt) > 0.7) ring = null;
