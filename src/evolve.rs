@@ -7,7 +7,7 @@ use crate::life::{Lesson, PAIR, Score, TERMS, Worn, lesson, live, setup};
 use crate::rng::Mt;
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::path::Path;
 
 type Sections = BTreeMap<String, Vec<f32>>;
@@ -347,50 +347,94 @@ pub fn learn(a: &Anatomy, mut from: Genome, plan: &Course, out: &Path) -> Genome
 const HONED_ON: [u32; 3] = [10, 11, 12];
 /// How many genes a try changes.
 const SPREADS: [usize; 4] = [5, 40, 400, usize::MAX];
+/// Every so many tries, one that pools what the failed ones showed.
+const POOLED: usize = 20;
 
 /// Tries small random changes and keeps the ones that do better on the exam. Slopes can't see a worm decide to
 /// turn back or not, and this can. Part of the tries move some genes toward or away from those of `kin`.
 pub fn hone(a: &Anatomy, mut from: Genome, kin: &[Vec<f32>], tries: usize, seed: u32, out: &Path) -> Genome {
     let mut r = Mt::new(seed);
-    let grade = |g: &[f32], paper: u32| exam(a, g, paper).shortfall();
-    let mut best = HONED_ON.map(|p| grade(&from.genes, p));
-    // Every way of trying has a step size of its own, which grows when it works and shrinks when it doesn't.
-    let mut size = [0.3f32, 0.12, 0.05, 0.02, 0.5];
-    let (mut tried, mut kept) = ([0; 5], [0; 5]);
-    let clock = std::time::Instant::now();
+    let grade = |g: &[f32], paper: usize| exam(a, g, HONED_ON[paper]).shortfall();
     let limits = a.limits();
+    // A nudge too small to matter still moves a paper by 0.3 to 0.6, as tiny differences grow over a long life.
+    // So nothing counts on one lucky grade: wins are graded again nudged, and the best worm's grade is a mean of such.
+    let again = |g: &[f32], r: &mut Mt| -> [f32; HONED_ON.len()] {
+        let near: Vec<f32> = (0..a.at.len).map(|i| (g[i] + 1e-5 * a.scale[i] * r.normal() as f32).clamp(limits[i][0], limits[i][1])).collect();
+        std::array::from_fn(|p| grade(&near, p))
+    };
+    let mut best = again(&from.genes, &mut r);
+    let mut graded = 1.0;
+    // Every way of trying has a step size of its own, which grows when it works and shrinks when it doesn't.
+    let mut size = [0.3f32, 0.12, 0.05, 0.02, 0.5, 0.02];
+    let (mut tried, mut kept) = ([0; 6], [0; 6]);
+    // Steps that failed both ways, and how much worse the first way was than the second.
+    let mut lost: VecDeque<(Vec<f32>, f32)> = VecDeque::new();
+    let clock = std::time::Instant::now();
     println!("starts {best:.2?} short");
     for t in 1..=tries {
-        let way = (r.next_u32() as usize) % if kin.is_empty() { 4 } else { 5 };
-        let step: Vec<f32> = if way == 4 {
-            let other = &kin[r.next_u32() as usize % kin.len()];
-            let (sign, share) = (if r.uniform() < 0.3 { -1.0 } else { 1.0 }, r.uniform());
-            (0..a.at.len).map(|i| if r.uniform() < share { sign * size[4] * (other[i] - from.genes[i]) } else { 0.0 }).collect()
-        } else {
-            let share = (SPREADS[way] as f64 / a.at.len as f64).min(1.0);
-            (0..a.at.len).map(|i| if r.uniform() < share { size[way] * a.scale[i] * r.normal() as f32 } else { 0.0 }).collect()
+        if t % POOLED == 0 {
+            let fresh = again(&from.genes, &mut r);
+            graded += 1.0;
+            best.iter_mut().zip(fresh).for_each(|(b, f)| *b += (f - *b) / graded);
+        }
+        let way = if t % POOLED == 0 && lost.len() >= POOLED / 2 { 5 } else { r.next_u32() as usize % if kin.is_empty() { 4 } else { 5 } };
+        // In units of each gene's scale.
+        let step: Vec<f32> = match way {
+            5 => {
+                // Each failure says how steep it is along its own step, and together they point downhill.
+                let mut down = vec![0.0f32; a.at.len];
+                for (step, worse) in &lost {
+                    let long: f32 = step.iter().map(|x| x * x).sum();
+                    down.iter_mut().zip(step).for_each(|(d, x)| *d -= worse.clamp(-2.0, 2.0) * x / long);
+                }
+                let rms = (down.iter().map(|x| x * x).sum::<f32>() / a.at.len as f32).sqrt();
+                down.iter().map(|x| size[5] * x / rms).collect()
+            }
+            4 => {
+                let other = &kin[r.next_u32() as usize % kin.len()];
+                let (sign, share) = (if r.uniform() < 0.3 { -1.0 } else { 1.0 }, r.uniform());
+                (0..a.at.len).map(|i| if r.uniform() < share { sign * size[4] * (other[i] - from.genes[i]) / a.scale[i] } else { 0.0 }).collect()
+            }
+            _ => {
+                let share = (SPREADS[way] as f64 / a.at.len as f64).min(1.0);
+                (0..a.at.len).map(|_| if r.uniform() < share { size[way] * r.normal() as f32 } else { 0.0 }).collect()
+            }
         };
         tried[way] += 1;
+        let (mut won, mut first) = (false, vec![]);
         // What makes it worse one way often makes it better the other way.
-        let won = [1.0, -1.0].into_iter().any(|sign| {
-            let genes: Vec<f32> = (0..a.at.len).map(|i| (from.genes[i] + sign * step[i]).clamp(limits[i][0], limits[i][1])).collect();
-            let mut now = best;
-            for (i, &p) in HONED_ON.iter().enumerate() {
-                now[i] = grade(&genes, p);
-                // Worse by a bit on average so far: not worth the other papers.
-                if now[..=i].iter().zip(&best).map(|(n, b)| n - b).sum::<f32>() > 0.0 {
-                    return false;
+        for sign in if way == 5 { [1.0, 0.3] } else { [1.0, -1.0] } {
+            let genes: Vec<f32> = (0..a.at.len).map(|i| (from.genes[i] + sign * step[i] * a.scale[i]).clamp(limits[i][0], limits[i][1])).collect();
+            let (mut now, mut worse) = (best, 0.0);
+            // Another paper goes first each time, or the failures would all be about one.
+            won = (0..HONED_ON.len()).map(|i| (i + t) % HONED_ON.len()).enumerate().all(|(i, p)| {
+                now[p] = grade(&genes, p);
+                worse += now[p] - best[p];
+                if i == 0 {
+                    first.push(now[p]);
                 }
+                worse <= 0.0
+            });
+            if won {
+                now = again(&genes, &mut r);
+                won = now.iter().sum::<f32>() < best.iter().sum::<f32>();
             }
-            (from.genes, best) = (genes, now);
-            true
-        });
+            if won {
+                (from.genes, best, graded) = (genes, now, 1.0);
+                break;
+            }
+        }
         size[way] *= if won { 1.3 } else { 0.95 };
         if won {
             kept[way] += 1;
             from.generation += 1;
             from.write(a, out);
             println!("try {t:4}  {:5.0}s  {best:.2?} short, {way} by {:.3}", clock.elapsed().as_secs_f32(), size[way]);
+        } else if way < 5 {
+            lost.push_back((step, first[0] - first[1]));
+            if lost.len() > 200 {
+                lost.pop_front();
+            }
         }
     }
     println!("kept {kept:?} of {tried:?}");
