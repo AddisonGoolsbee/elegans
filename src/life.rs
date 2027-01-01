@@ -71,7 +71,7 @@ impl Lesson {
             Lesson::Gaits => [Bare, Bare, Bare, Drop, Drop, Drop, Tail, Tail],
             Lesson::Switch => [Bare, Bare, Drop, Drop, Drop, Drop, Tail, Tail],
             Lesson::Hold => [Bare, Salt, Salt, Salt, Drop, Drop, Tail, Rear],
-            Lesson::Fore | Lesson::All if seed % 2 == 0 => [Bare, Salt, Salt, Fade, Both, Both, Drop, Tail],
+            Lesson::Fore | Lesson::All if seed % 2 == 0 => [Bare, Salt, Salt, Fade, Fade, Both, Drop, Tail],
             Lesson::Fore => [Bare, Salt, Salt, Fade, Both, Front, Drop, Drop],
             Lesson::All => [Bare, Salt, Salt, Fade, Both, Front, Rear, Drop],
         }
@@ -157,7 +157,7 @@ pub struct Score {
 
 impl Score {
     pub fn total(&self, seeking: f32) -> f32 {
-        8.0 * self.shape + 8.0 * self.joints + 4.0 * self.turn + 3.0 * self.heed + 8.0 * self.quiet + 8.0 * self.back + self.straight + seeking * (self.salt + 4.0 * self.steer)
+        8.0 * self.shape + 8.0 * self.joints + 4.0 * self.turn + 6.0 * self.heed + 8.0 * self.quiet + 8.0 * self.back + self.straight + seeking * (self.salt + 4.0 * self.steer)
     }
 
     pub fn names() -> [&'static str; TERMS] {
@@ -221,11 +221,12 @@ pub fn lesson(seed: u32, lesson: Lesson) -> Setup {
         let drops = (u(0.3, 1.0), u(50.0, 150.0) as usize, u(1.0, 4.0) as usize);
         let late = (u(0.2, 1.0), u(0.0, 2.0) as usize);
         let held = u(0.0, 1.0) < 0.5;
-        let rate = u(0.05, 0.2);
+        // Real ones are faint. The strong ones are there to learn from first, as with the pokes.
+        let rate = u(0.05f32.ln(), 0.6f32.ln()).exp();
         let touch = u(20.0, 80.0) as usize;
         let (slow, climb) = (u(0.0, 1.0) < 0.5, u(50.0, 300.0));
         let (strong, brief) = (drops.0, drops.1);
-        let (poke, early, twin) = (u(25f32.ln(), 250f32.ln()).exp() as usize, u(90.0, 130.0) as usize, u(0.0, 1.0) < 0.25);
+        let (poke, early, twin) = (u(35f32.ln(), 350f32.ln()).exp() as usize, u(90.0, 130.0) as usize, u(0.0, 1.0) < 0.25);
         let weak = u(0.03f32.ln(), 0.0).exp();
         let drops = match lesson {
             Lesson::Gaits => (drops.0, usize::MAX, 0),
@@ -319,18 +320,17 @@ impl Setup {
         matches!(self.task(l), Task::Fade | Task::Front)
     }
 
-    /// How far the turn after backing up is from the one wanted, as a share of a sharp turn, and the slope of
-    /// its square. After a gentle touch real worms mostly go on the way they were heading. A worm already
-    /// turning toward its back may finish that way.
+    /// How far the turn after backing up falls short of leaving what it met behind, as a share of a sharp turn,
+    /// and the slope of its square. Any turn away will do, since real ones vary widely. After a gentle touch real
+    /// worms mostly go on the way they were heading. A worm already turning toward its back may finish that way.
     fn off_turn(&self, l: usize, turned: f32) -> (f32, f32) {
-        let (want, size) = match self.task(l) {
-            Task::Front => (0.0, OMEGA),
-            Task::Fade => (OMEGA_SHORT, OMEGA_SHORT),
-            _ => (OMEGA, OMEGA),
+        let want = match self.task(l) {
+            Task::Front => 0.0,
+            _ if turned > OVER => turned.clamp(AWAY[0], AWAY[1]),
+            _ => turned.clamp(-AWAY[1], -AWAY[0]),
         };
-        let want = if turned > OVER { -want } else { want };
-        let off = (turned - want) / size;
-        (off, 2.0 * off / size)
+        let off = (turned - want) / SHARP;
+        (off, 2.0 * off / SHARP)
     }
 
     fn cue(&self, l: usize, window: usize) -> Option<Way> {
@@ -626,13 +626,14 @@ fn per_turn(n: f32, set: &Setup) -> f32 {
     WINDOW as f32 / n / set.count(Task::Salt) / (full * full)
 }
 
-/// Radians of a sharp turn after backing up, toward the belly as most real ones are. Filmed worms off
-/// food turned 92 to 153 degrees after backing up for 1.5 s or more (medians, 14 turns).
-const OMEGA: f32 = -2.1;
+/// Least and most radians of a turn that leaves what it met behind. Filmed worms off food turned 92 to 153
+/// degrees after backing up for 1.5 s or more (medians, 14 turns). Real ones also over-turn past 180 through the
+/// belly side (Broekmans et al. 2016).
+const AWAY: [f32; 2] = [1.6, 4.7];
+/// A typical one.
+const SHARP: f32 = 2.1;
 /// Turned this far toward its back, a worm goes on that way. A guess that leaves most turns to the belly.
 const OVER: f32 = 0.4;
-/// The same after a short reversal: 153 degrees, the median of 7 filmed ones that lasted 1.5 to 3 s.
-const OMEGA_SHORT: f32 = -2.67;
 /// Millimeters a worm may move while it backs up from fading salt and turns. A reversal of 1.2 s, the
 /// median of 689 filmed ones, covers about this much.
 const ROOM: f32 = 0.4;

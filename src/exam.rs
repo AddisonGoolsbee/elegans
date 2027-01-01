@@ -276,9 +276,10 @@ pub fn exam(a: &Anatomy, genes: &[f32], paper: u32) -> Exam {
     // Worms of one batch crawl nearly in step, so each batch gets its drop at one point of the stride.
     let worst = strong.iter().enumerate().map(|(s, f)| share((0..LANES).map(|l| f.backing(l, when(s as u32), when(s as u32) + 600) > 0.5))).fold(1.0, f32::min);
     let sharp: Vec<f32> = every(&strong, &|f, l, w| (f.facing(l, w + 800) - f.facing(l, w - STRIDE)).to_degrees());
-    let sharp: Vec<bool> = sharp.into_iter().filter(|t| t.abs() > 90.0).map(|t| t < 0.0).collect();
-    // Filmed worms made 69% of sharp turns toward the belly.
-    let lopsided = if sharp.is_empty() { 1.0 } else { (share(sharp.into_iter()) - 0.69).abs() };
+    let spread = {
+        let middle = mean(&sharp);
+        (sharp.iter().map(|t| (t - middle).powi(2)).sum::<f32>() / sharp.len() as f32).sqrt()
+    };
     let quick: Vec<f32> = every(&back, &|f, l, w| f.mean_speed(l, w, w + 100) / f.mean_speed(l, w - 400, w).max(0.05));
     let fires = [0, 1].map(|way| {
         let films = || [&strong, &fades, &front].into_iter().flatten().map(|f| &f.known[way]);
@@ -319,7 +320,8 @@ pub fn exam(a: &Anatomy, genes: &[f32], paper: u32) -> Exam {
             mark("the same, worst point of the stride", worst, 0.4, 1.0),
             mark("turn after it, deg", at(every(&strong, &|f, l, w| turn(f, l, w, w + 800)), 0.5, 0.0), 30.0, 120.0),
             mark("turn over 45 deg after 5 s of it", mean(&every(&long, &|f, l, w| (turn(f, l, w, w + 1300) > 45.0) as u8 as f32)), 0.4, 1.0),
-            mark("belly turns, share off from real", lopsided, 0.31, 0.1),
+            // Standard deviation of filmed ones: 42 to 69.
+            mark("spread of those turns, deg", spread, 5.0, 42.0),
             mark("go ahead with both ends in it", share(worms(&held).map(|(f, l)| f.mean_speed(l, 2900, 3500) > 0.1)), 0.5, 1.0),
         ]),
         ("salt fading", vec![
