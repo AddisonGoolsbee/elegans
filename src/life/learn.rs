@@ -206,7 +206,7 @@ fn rewind(b: &Brain, shots: &[Shot], set: &Setup, aim: &Aim, slopes: &mut Slopes
     }
     let share = shares(moved);
     let on_cells = cells_off(&fired, share).map(|c| c.1.map(|x| cells * x));
-    let on_goal = salt / (steps - late) as f32 / set.seekers().count().max(1) as f32;
+    let on_goal = salt / (steps - late) as f32 / set.count(Task::Salt);
 
     let mut mind = Want::<LANES>::default();
     let mut body = body::Want { angle: [z; LINKS], center: [z; 2] };
@@ -287,7 +287,7 @@ fn rewind(b: &Brain, shots: &[Shot], set: &Setup, aim: &Aim, slopes: &mut Slopes
             }
         }
         if k >= late {
-            for l in set.seekers() {
+            for l in set.lanes(Task::Salt) {
                 let (dx, dy) = (d.salt[0].x[l] - now.center[0][l], d.salt[0].y[l] - now.center[1][l]);
                 let r = dx.hypot(dy).max(1e-3);
                 if r < 2.0 * set.start[l] {

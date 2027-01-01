@@ -135,7 +135,8 @@ pub struct Score {
     pub shape: f32,
     /// 0 for a worm that favors neither side and goes straight on a bare plate, negative otherwise.
     pub straight: f32,
-    /// Share of the way to the salt covered, 1 is on top of it.
+    /// Share of the way to the salt covered, 1 is on top of it. Only where no repellent is in the way, or it
+    /// would pay not to turn away from that.
     pub salt: f32,
     /// 0 for turning toward the salt as real worms do, -0.5 for never turning.
     pub steer: f32,
@@ -160,7 +161,7 @@ pub struct Score {
 
 impl Score {
     pub fn total(&self, seeking: f32) -> f32 {
-        8.0 * self.shape + 8.0 * self.joints + 4.0 * self.turn + 6.0 * self.heed + 8.0 * self.quiet + 8.0 * self.back + self.straight + seeking * (self.salt + 4.0 * self.steer)
+        8.0 * self.shape + 8.0 * self.joints + 6.0 * self.turn + 6.0 * self.heed + 8.0 * self.quiet + 8.0 * self.back + self.straight + seeking * (self.salt + 4.0 * self.steer)
     }
 
     pub fn names() -> [&'static str; TERMS] {
@@ -674,8 +675,8 @@ fn per_turn(n: f32, set: &Setup) -> f32 {
 /// degrees after backing up for 1.5 s or more (medians, 14 turns). Real ones also over-turn past 180 through the
 /// belly side (Broekmans et al. 2016).
 const AWAY: [f32; 2] = [1.6, 4.7];
-/// A typical one.
-const SHARP: f32 = 2.1;
+/// Falling this far short costs 1, which is what not turning at all does.
+const SHARP: f32 = 1.6;
 /// Turned this far toward its back, a worm goes on that way. A guess that leaves most turns to the belly.
 const OVER: f32 = 0.4;
 /// Millimeters a worm may move while it backs up from fading salt and turns. A reversal of 1.2 s, the
@@ -855,9 +856,9 @@ pub fn live_while(b: &Brain, set: &Setup, seconds: f32, done: &mut Done) -> Scor
             }
         }
         if k >= late {
-            for l in set.seekers() {
+            for l in set.lanes(Task::Salt) {
                 let far = (w.body.center[0][l] - d.salt[0].x[l]).hypot(w.body.center[1][l] - d.salt[0].y[l]);
-                out.salt += (1.0 - far / set.start[l]).max(-1.0) / (steps - late) as f32 / set.seekers().count().max(1) as f32;
+                out.salt += (1.0 - far / set.start[l]).max(-1.0) / (steps - late) as f32 / set.count(Task::Salt);
             }
         }
     }
