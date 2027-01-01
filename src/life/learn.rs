@@ -218,8 +218,7 @@ fn rewind(b: &Brain, shots: &[Shot], set: &Setup, aim: &Aim, slopes: &mut Slopes
                 let price = |j: usize| {
                     asks.way[at / WINDOW][l].map_or(0.0, |w| {
                         let whole = if w == Way::Ahead { shape } else { back };
-                        let extra = if asks.heed[at / WINDOW][l] { heed / asks.heeded() } else { 0.0 };
-                        2.0 / POWER * ((whole + 2.0 * joints * missed[w as usize][j]) / asked[w as usize] + extra)
+                        2.0 / POWER * ((whole + 2.0 * joints * missed[w as usize][j]) / asked[w as usize])
                     })
                 };
                 for j in 0..JOINTS {
@@ -268,9 +267,9 @@ fn rewind(b: &Brain, shots: &[Shot], set: &Setup, aim: &Aim, slopes: &mut Slopes
         if span.contains(&k) && [0, DART - 1].contains(&((k - span.start) % WINDOW)) {
             let (i, at) = ((k - span.start) / WINDOW, (k - span.start) % WINDOW);
             let (start, end) = (&shots[span.start + i * WINDOW + 1], &shots[span.start + i * WINDOW + DART]);
-            for l in (0..LANES).filter(|&l| asks.sharp[i][l] && set.darts(l)) {
-                let (_, by_end, by_facing) = undarted(start.center.map(|a| a[l]), end.center.map(|a| a[l]), facing(&start.angle, l));
-                let price = turn / asks.turned();
+            for l in (0..LANES).filter(|&l| asks.heed[i][l] || asks.sharp[i][l] && set.darts(l)) {
+                let (_, by_end, by_facing) = unmoved(asks.heed[i][l], start.center.map(|a| a[l]), end.center.map(|a| a[l]), facing(&start.angle, l));
+                let price = if asks.heed[i][l] { heed / asks.heeded() } else { turn / asks.turned() };
                 for a in 0..2 {
                     body.center[a][l] -= if at == 0 { -price } else { price } * by_end[a];
                 }

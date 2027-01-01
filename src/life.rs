@@ -34,7 +34,7 @@ pub enum Task {
     Fade,
     /// Touches on the front half now and then. Real worms back up (Chalfie et al. 1985).
     Front,
-    /// Touches on the back half, some while it backs up from repellent. Real worms go forward.
+    /// Touches on the back half while it crawls. Real worms speed up.
     Rear,
 }
 
@@ -54,10 +54,9 @@ pub enum Lesson {
     Gaits,
     /// Change between the two as repellent comes and goes.
     Switch,
-    /// Find salt too, with drops that last as long as the backing up, and touches on the tail.
+    /// Find salt too, with drops that last as long as the backing up.
     Hold,
-    /// The same with brief drops, fading salt and touches in front, but none on the tail. Too much practice at
-    /// breaking off a retreat unlearns the retreat.
+    /// The same with brief drops, fading salt and touches in front, but none on the tail.
     Fore,
     /// The same with touches on the tail. What brains are scored on.
     All,
@@ -70,7 +69,7 @@ impl Lesson {
         match self {
             Lesson::Gaits => [Bare, Bare, Bare, Drop, Drop, Drop, Tail, Tail],
             Lesson::Switch => [Bare, Bare, Drop, Drop, Drop, Drop, Tail, Tail],
-            Lesson::Hold => [Bare, Salt, Salt, Salt, Drop, Drop, Tail, Rear],
+            Lesson::Hold => [Bare, Salt, Salt, Salt, Drop, Drop, Drop, Tail],
             Lesson::Fore | Lesson::All if seed % 2 == 0 => [Bare, Salt, Salt, Fade, Fade, Both, Drop, Tail],
             Lesson::Fore => [Bare, Salt, Salt, Fade, Both, Front, Drop, Drop],
             Lesson::All => [Bare, Salt, Salt, Fade, Both, Front, Rear, Drop],
@@ -144,7 +143,7 @@ pub struct Score {
     /// 0 for a sharp turn after backing up as big as real ones, -1 for going on the way it came. Where
     /// salt fades it also loses for ending up far from where it turned back.
     pub turn: f32,
-    /// Like `shape`, just after a touch on the tail while backing up.
+    /// 0 for speeding up after a touch on the tail, -1 or so for crawling on as before.
     pub heed: f32,
     /// 0 when the touch neurons are silent in worms nothing touches, as real ones are, -1 when they always fire.
     pub quiet: f32,
@@ -178,11 +177,8 @@ pub struct Setup {
     pub heading: Lanes,
     pub start: Lanes,
     pub lesson: Lesson,
-    /// Steps before the second window that a drop lands, or 0 when it lands with the first. Worms whose
-    /// tail is touched as that window starts should stop backing up. The rest should back up all through it.
+    /// Steps before the second window that a drop lands, or 0 when it lands with the first.
     lead: [usize; LANES],
-    /// Steps a touch on the tail lasts.
-    touched: [usize; LANES],
     /// How strong each drop of repellent is, how many steps it stays, and which window the first is in.
     drop: [(f32, usize, usize); LANES],
     /// Steps the nose repellent takes to reach full strength.
@@ -209,7 +205,6 @@ pub fn lesson(seed: u32, lesson: Lesson) -> Setup {
     let mut fade = [0.0; LANES];
     let mut rise = [0.0; LANES];
     let mut lead = [0; LANES];
-    let mut touched = [0; LANES];
     for l in 0..PAIR {
         // Plates differ: wetter or drier, softer or firmer.
         let grip = u(-1.0, 1.0).exp();
@@ -225,7 +220,7 @@ pub fn lesson(seed: u32, lesson: Lesson) -> Setup {
         let rate = u(0.05f32.ln(), 0.6f32.ln()).exp();
         let touch = u(20.0, 80.0) as usize;
         let (slow, climb) = (u(0.0, 1.0) < 0.5, u(50.0, 300.0));
-        let (strong, brief) = (drops.0, drops.1);
+        let strong = drops.0;
         let (poke, early, twin) = (u(35f32.ln(), 350f32.ln()).exp() as usize, u(90.0, 130.0) as usize, u(0.0, 1.0) < 0.25);
         let weak = u(0.03f32.ln(), 0.0).exp();
         let drops = match lesson {
@@ -254,7 +249,7 @@ pub fn lesson(seed: u32, lesson: Lesson) -> Setup {
                 Task::Front => drop[l] = (drops.0, touch, drops.2),
                 // The same drops that make other worms back up for a window or more, so only the touch
                 // tells it to stop.
-                Task::Rear => (drop[l], lead[l], touched[l]) = ((strong, brief, drops.2), early, poke),
+                Task::Rear => drop[l] = (0.0, poke, drops.2),
                 Task::Fade => {
                     drop[l] = (0.0, 0, drops.2);
                     fade[l] = rate;
@@ -274,7 +269,7 @@ pub fn lesson(seed: u32, lesson: Lesson) -> Setup {
             }
         }
     }
-    Setup { dish, heading, start, lesson, drop, lead, touched, rise, tail, fade, seed }
+    Setup { dish, heading, start, lesson, drop, lead, rise, tail, fade, seed }
 }
 
 /// Windows of crawling on after a drop, the first of them to change over.
@@ -348,18 +343,18 @@ impl Setup {
         if self.drop[l].1 == usize::MAX {
             return Some(Way::Back);
         }
-        if self.darts(l) {
+        if self.darts(l) || self.task(l) == Task::Rear {
             // Backing up and turning share one window, because real reversals mostly last a second or three.
             return if (window - first) % self.every() == 0 { None } else { Some(Way::Ahead) };
         }
         match (window - first) % self.every() {
             // Backing up starts partway through.
             0 if self.lead[l] > 0 => None,
-            1 if self.lead[l] > 0 => Some(if self.task(l) == Task::Rear { Way::Ahead } else { Way::Back }),
-            2 if self.lead[l] > 0 && self.task(l) != Task::Rear => None,
+            1 if self.lead[l] > 0 => Some(Way::Back),
+            2 if self.lead[l] > 0 => None,
             w if w < self.lesson.backs() => Some(Way::Back),
             // The touch comes just before this window. A worm that ignored it would back up for all of it.
-            w if w == self.lesson.backs() && self.task(l) != Task::Rear => None,
+            w if w == self.lesson.backs() => None,
             _ => Some(Way::Ahead),
         }
     }
@@ -372,7 +367,7 @@ impl Setup {
             let wait = if self.lead[l] > 0 { WINDOW - self.lead[l] } else { 0 };
             let since = (k + DELAY).checked_sub(SETTLE_STEPS + first * WINDOW + wait);
             let lasts = long == usize::MAX;
-            if self.task(l) != Task::Front && (lasts && first == 0 || since.is_some_and(|s| lasts || s % (self.every() * WINDOW) < long)) {
+            if !matches!(self.task(l), Task::Front | Task::Rear) && (lasts && first == 0 || since.is_some_and(|s| lasts || s % (self.every() * WINDOW) < long)) {
                 let since = since.map_or(usize::MAX, |s| if lasts { s } else { s % (self.every() * WINDOW) });
                 out[0][l] = strong * (since as f32 / self.rise[l].max(1.0)).min(1.0);
             }
@@ -389,12 +384,11 @@ impl Setup {
         let mut out = [[0.0; LANES]; 2];
         for l in 0..LANES {
             let (_, long, first) = self.drop[l];
-            let press = WINDOW + self.touched[l];
             let Some(since) = (k + DELAY).checked_sub(SETTLE_STEPS + first * WINDOW) else { continue };
             let since = since % (self.every().min(1000) * WINDOW);
             match self.task(l) {
                 Task::Front if since < long => out[0][l] = 1.0,
-                Task::Rear if (WINDOW..press).contains(&since) || (3 * WINDOW..3 * WINDOW + DELAY).contains(&since) => out[1][l] = 1.0,
+                Task::Rear if since < long => out[1][l] = 1.0,
                 _ => {}
             }
         }
@@ -470,7 +464,7 @@ impl Asks {
         let cue: [_; LANES] = std::array::from_fn(|l| set.cue(l, i));
         self.sharp.push(std::array::from_fn(|l| cue[l].is_none() && !matches!(set.task(l), Task::Tail | Task::Rear) && !(set.lead[l] > 0 && (i - set.drop[l].2) % set.every() == 0)));
         self.heed.push(std::array::from_fn(|l| {
-            set.task(l) == Task::Rear && i.checked_sub(set.drop[l].2).is_some_and(|w| [set.lesson.backs(), 3].contains(&(w % set.every())))
+            set.task(l) == Task::Rear && cue[l].is_none()
         }));
         let way = std::array::from_fn(|l| if cue[l] == Some(Way::Ahead) && free(l) { None } else { cue[l] });
         self.way.push(way);
@@ -645,14 +639,19 @@ const STAY: f32 = 0.25;
 const DART: usize = 120;
 const DARTED: f32 = 0.2;
 
-/// Price of backing up less than that, and its slopes by where the worm starts, ends and faces at the start.
-/// Crawling on costs about 1.4.
-fn undarted(from: [f32; 2], to: [f32; 2], facing: f32) -> (f32, [f32; 2], f32) {
+/// How far it should crawl in the same time after a touch on the tail. Ours make 0.28 without one. Real ones sped
+/// up by about 30% on average for a second or two (Liu et al. 2022, figure 2j, 1671 touches).
+const DASHED: f32 = 0.37;
+
+/// Price of moving less than that, back when `heed` is false and ahead when it's true, and its slopes by where
+/// the worm starts, ends and faces at the start. Ignoring either touch costs about 1.
+fn unmoved(heed: bool, from: [f32; 2], to: [f32; 2], facing: f32) -> (f32, [f32; 2], f32) {
+    let (way, want, size) = if heed { (1.0, DASHED, 0.1) } else { (-1.0, DARTED, 2.0 * DARTED) };
     let (s, c) = facing.sin_cos();
     let (x, y) = (to[0] - from[0], to[1] - from[1]);
-    let off = ((-(x * c + y * s) - DARTED) / (2.0 * DARTED)).min(0.0);
-    let by_back = off / DARTED;
-    (off * off, [-c * by_back, -s * by_back], by_back * (x * s - y * c))
+    let off = ((way * (x * c + y * s) - want) / size).min(0.0);
+    let by_way = 2.0 * way * off / size;
+    (off * off, [c * by_way, s * by_way], by_way * (y * c - x * s))
 }
 
 /// Turns a minute a worm and its mirror twin share over a window, which can't be steering.
@@ -739,8 +738,9 @@ pub fn live(b: &Brain, set: &Setup, seconds: f32) -> Score {
                 fits = std::array::from_fn(|l| Fit::new(asks.way[i][l].unwrap_or(Way::Ahead)));
             }
             if at % WINDOW == DART - 1 {
-                for l in (0..LANES).filter(|&l| asks.sharp[i][l] && set.darts(l)) {
-                    out.turn -= undarted(was.map(|a| a[l]), w.body.center.map(|a| a[l]), plan[l].1).0;
+                for l in (0..LANES).filter(|&l| asks.heed[i][l] || asks.sharp[i][l] && set.darts(l)) {
+                    let heed = asks.heed[i][l];
+                    *if heed { &mut out.heed } else { &mut out.turn } -= unmoved(heed, was.map(|a| a[l]), w.body.center.map(|a| a[l]), plan[l].1).0;
                 }
             }
             if (at + 1) % WINDOW == 0 {
@@ -787,7 +787,6 @@ pub fn live(b: &Brain, set: &Setup, seconds: f32) -> Score {
                     match asks.way[i][l] {
                         Some(Way::Ahead) => {
                             out.shape += fits[l].shape();
-                            out.heed += if asks.heed[i][l] { fits[l].shape() } else { 0.0 };
                         }
                         Some(Way::Back) => out.back += fits[l].shape(),
                         None => {}
