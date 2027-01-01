@@ -15,7 +15,7 @@ It does six things so far, each checked against filmed worms or with the sense b
 
 Ten kinds of neuron are also taught to fire as much ahead and in reverse as they do in recordings of real worms. The other 53 recorded kinds are never trained on: of the 24 that clearly change when real worms back up, 18 change the right way here (correlation +0.39, `examples/recorded.rs`).
 
-It can't smell or eat yet. It wants ever more salt, where real worms look for the level they grew up with. It circles the salt about 0.6 mm out instead of settling on it, reversing too often there. It misses salt 8 mm behind it. Drops on its body 7 to 11 s apart mostly do nothing after the first, and it may turn back into the older ones. On a bare plate it almost never backs up unprompted, where real worms do about 4 times a minute. Killing AVB slows it by 12%, where real worms lose about half their speed. Killing some quiet sensory neurons stops it finding salt, which shouldn't happen. Skills come back one at a time, each once the ones before it hold up.
+It can't smell or eat yet. It wants ever more salt, where real worms look for the level they grew up with. It circles the salt about 0.6 mm out instead of settling on it, reversing too often there. It misses salt 8 mm behind it. Drops on its body 7 to 11 s apart mostly do nothing after the first, and it may turn back into the older ones. On a bare plate it almost never backs up unprompted, where real worms do about 4 times a minute. Killing AVB slows it by 12%, where real worms lose about half their speed. Killing some quiet sensory neurons stops it finding salt, which shouldn't happen. Skills come back one at a time, each once the ones before it hold up. The rest is in [TODO.md](TODO.md).
 
 ### Real, guessed and missing
 
