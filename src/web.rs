@@ -1,13 +1,11 @@
 //! What the web page calls. One worm, one dish, plain numbers in shared memory.
 use crate::body::{AGAR, LINKS, WATER};
 use crate::brain::{Anatomy, Brain, DT, MUSCLES, NEURONS, POOLS, SENSES};
-use crate::dish::Dish;
+use crate::dish::{Dish, SOAK};
 use crate::worm::{HOME, Worm};
 use std::rc::Rc;
 
 const PATCHES: usize = 6;
-/// Spread of a drop as it soaks in, mm^2/s. About that of table salt in water.
-const SOAK: f32 = 1.5e-3;
 
 /// Seconds one worm needs to finish a square mm of thick lawn. A guess, about six hours.
 const LAWN_LASTS: f32 = 20_000.0;

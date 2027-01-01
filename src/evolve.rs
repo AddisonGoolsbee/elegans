@@ -342,3 +342,57 @@ pub fn learn(a: &Anatomy, mut from: Genome, plan: &Course, out: &Path) -> Genome
     }
     from
 }
+
+/// Papers `hone` picks on, apart from the ones brains are reported on.
+const HONED_ON: [u32; 3] = [10, 11, 12];
+/// How many genes a try changes.
+const SPREADS: [usize; 4] = [5, 40, 400, usize::MAX];
+
+/// Tries small random changes and keeps the ones that do better on the exam. Slopes can't see a worm decide to
+/// turn back or not, and this can. Part of the tries move some genes toward or away from those of `kin`.
+pub fn hone(a: &Anatomy, mut from: Genome, kin: &[Vec<f32>], tries: usize, seed: u32, out: &Path) -> Genome {
+    let mut r = Mt::new(seed);
+    let grade = |g: &[f32], paper: u32| exam(a, g, paper).shortfall();
+    let mut best = HONED_ON.map(|p| grade(&from.genes, p));
+    // Every way of trying has a step size of its own, which grows when it works and shrinks when it doesn't.
+    let mut size = [0.3f32, 0.12, 0.05, 0.02, 0.5];
+    let (mut tried, mut kept) = ([0; 5], [0; 5]);
+    let clock = std::time::Instant::now();
+    let limits = a.limits();
+    println!("starts {best:.2?} short");
+    for t in 1..=tries {
+        let way = (r.next_u32() as usize) % if kin.is_empty() { 4 } else { 5 };
+        let step: Vec<f32> = if way == 4 {
+            let other = &kin[r.next_u32() as usize % kin.len()];
+            let (sign, share) = (if r.uniform() < 0.3 { -1.0 } else { 1.0 }, r.uniform());
+            (0..a.at.len).map(|i| if r.uniform() < share { sign * size[4] * (other[i] - from.genes[i]) } else { 0.0 }).collect()
+        } else {
+            let share = (SPREADS[way] as f64 / a.at.len as f64).min(1.0);
+            (0..a.at.len).map(|i| if r.uniform() < share { size[way] * a.scale[i] * r.normal() as f32 } else { 0.0 }).collect()
+        };
+        tried[way] += 1;
+        // What makes it worse one way often makes it better the other way.
+        let won = [1.0, -1.0].into_iter().any(|sign| {
+            let genes: Vec<f32> = (0..a.at.len).map(|i| (from.genes[i] + sign * step[i]).clamp(limits[i][0], limits[i][1])).collect();
+            let mut now = best;
+            for (i, &p) in HONED_ON.iter().enumerate() {
+                now[i] = grade(&genes, p);
+                // Worse by a bit on average so far: not worth the other papers.
+                if now[..=i].iter().zip(&best).map(|(n, b)| n - b).sum::<f32>() > 0.0 {
+                    return false;
+                }
+            }
+            (from.genes, best) = (genes, now);
+            true
+        });
+        size[way] *= if won { 1.3 } else { 0.95 };
+        if won {
+            kept[way] += 1;
+            from.generation += 1;
+            from.write(a, out);
+            println!("try {t:4}  {:5.0}s  {best:.2?} short, {way} by {:.3}", clock.elapsed().as_secs_f32(), size[way]);
+        }
+    }
+    println!("kept {kept:?} of {tried:?}");
+    from
+}

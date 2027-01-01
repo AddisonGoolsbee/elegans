@@ -2,7 +2,7 @@ use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 use std::time::Instant;
 use worm::brain::Anatomy;
-use worm::evolve::{Course, Genome, Plan, evolve, examine, learn};
+use worm::evolve::{Course, Genome, Plan, evolve, examine, hone, learn};
 use worm::exam::exam;
 use worm::life::{Lesson, Score};
 use worm::v1::{self, Setup, lab};
@@ -76,6 +76,20 @@ enum Cmd {
         #[arg(long, default_value_t = 1)]
         seed: u32,
     },
+    /// Improve a worm by small random changes that do better on the exam
+    Hone {
+        out: PathBuf,
+        /// Worm to start from
+        #[arg(long)]
+        from: PathBuf,
+        /// Relatives to move some genes toward or away from
+        #[arg(long)]
+        kin: Vec<PathBuf>,
+        #[arg(long, default_value_t = 1000)]
+        tries: usize,
+        #[arg(long, default_value_t = 1)]
+        seed: u32,
+    },
     /// Grade what worms do in dishes they never trained on, side by side
     Exam {
         models: Vec<PathBuf>,
@@ -138,6 +152,12 @@ fn main() {
             let start = if out.exists() { Some(&out) } else { from.as_ref() };
             let g = start.map_or_else(|| Genome::start(&a), |p| Genome::read(&a, p));
             learn(&a, g, &Course { dishes, gens, rate, seconds, keep, clip, shake, cells, seeking, worth, lesson, seed }, &out);
+        }
+        Cmd::Hone { out, from, kin, tries, seed } => {
+            let a = Anatomy::load();
+            let kin: Vec<Vec<f32>> = kin.iter().map(|k| Genome::read(&a, k).genes).collect();
+            assert!(!out.exists(), "{} is there already", out.display());
+            hone(&a, Genome::read(&a, &from), &kin, tries, seed, &out);
         }
         Cmd::Exam { models, paper } => {
             let a = Anatomy::load();

@@ -3,6 +3,8 @@ use crate::lanes::{F, exp, map};
 
 /// Radius a 60 mm plate leaves for agar.
 pub const PLATE: f32 = 26.0;
+/// Spread of a drop as it soaks in, mm^2/s. About that of table salt in water.
+pub const SOAK: f32 = 1.5e-3;
 /// Air oxygen, and how much a thick lawn uses up, in percent.
 const AIR: f32 = 21.0;
 const LAWN_OXYGEN: f32 = 8.0;

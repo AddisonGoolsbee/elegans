@@ -359,7 +359,7 @@ const LEAVING: f32 = 0.3;
 const LOST: f32 = 0.15;
 
 /// Repellent left on a worm some seconds after a drop like the page's fell on it: it backs up, then crawls out.
-pub(crate) fn puddle(since: f32) -> f32 {
+fn puddle(since: f32) -> f32 {
     let out = 0.23 * (since - 2.5).max(0.0);
     (-out * out / 0.98).exp()
 }

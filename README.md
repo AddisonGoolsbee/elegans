@@ -34,7 +34,8 @@ uv run data/crawl.py              # measure the crawl in recordings of real worm
 target/release/elegans learn runs/mine.json --lesson gaits --dishes 2 --gens 5000 --rate 0.02 --seconds 16 --seeking 0 --cells 0.3   # from nothing to crawling both ways
 target/release/elegans learn runs/mine.json --lesson switch --dishes 2 --gens 1500 --rate 0.01 --seeking 0 --cells 0.3              # then changing between the two
 target/release/elegans learn runs/mine.json --lesson hold --dishes 2 --gens 4000 --rate 0.011 --seeking 10 --cells 0.3             # then salt
-target/release/elegans learn runs/mine.json --lesson all --dishes 2 --gens 9000 --rate 0.013 --seeking 8 --cells 0.3              # then brief drops, fading salt and pokes
+target/release/elegans learn runs/mine.json --lesson all --dishes 2 --gens 9000 --rate 0.01 --worth turn=40,steer=10,salt=0 --clip 3 --cells 0.3   # then brief drops, fading salt and pokes
+target/release/elegans hone runs/honed.json --from runs/mine.json --tries 2000   # then small random changes, kept when the worm does better
 target/release/elegans exam runs/mine.json    # one grade for everything it can do, on dishes it never trained on
 target/release/elegans lab runs/mine.json     # against published measurements of real worms
 ./build-web.sh runs/mine.json                 # put it on the page
