@@ -117,7 +117,10 @@ if (pokes) { $("head").onclick = () => touch(0); $("tail").onclick = () => touch
 const pause = (on) => { paused = on; $("pause").setAttribute("aria-pressed", on); $("pause").textContent = on ? "Play" : "Pause"; };
 $("pause").onclick = () => pause(!paused);
 $("speed").onclick = () => { speed = { 1: 5, 5: 25, 25: 1 }[speed]; $("speed").textContent = speed + "x"; };
-document.querySelectorAll("[name=view]").forEach((e) => (e.onchange = () => view.show(e.value)));
+let frozen = true;
+document.querySelectorAll("[name=view]").forEach((e) => (e.onchange = () => { view.show(e.value); $("model").hidden = e.value !== "worm"; view.freeze(e.value === "worm" && frozen); }));
+$("freeze").onclick = () => { frozen = !frozen; $("freeze").textContent = frozen ? "Unfreeze" : "Freeze"; view.freeze(frozen); };
+document.querySelectorAll("#model input").forEach((e) => (e.onchange = () => (view.layers[e.value] = e.checked)));
 
 function choose(i) {
   $("card").hidden = i < 0;
@@ -154,8 +157,6 @@ $("brain").addEventListener("pointerleave", () => (hover = -1));
 addEventListener("keydown", (e) => { if (e.key === "Escape") choose(-1); });
 
 // Zoom and full screen
-$("closer").onclick = () => view.zoom(1 / 1.6);
-$("farther").onclick = () => view.zoom(1.6);
 $("dish").addEventListener("wheel", (e) => { e.preventDefault(); dish.zoomed(Math.exp(Math.max(-60, Math.min(60, e.deltaY)) * 0.006)); }, { passive: false });
 $("in").onclick = () => dish.zoomed(1 / 1.6);
 $("out").onclick = () => dish.zoomed(1.6);
