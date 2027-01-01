@@ -560,7 +560,7 @@ pub struct Mind<const L: usize> {
     pub organ: [F<L>; 3],
     /// Outside current into single neurons, like optogenetics.
     pub inject: Vec<(usize, F<L>)>,
-    tired: Box<[F<L>; NEURONS]>,
+    pub tired: Box<[F<L>; NEURONS]>,
     /// Level of each chemical in `CHEMICALS`.
     pub chemical: [F<L>; POOLS.next_power_of_two()],
     mood: Box<[F<L>; NEURONS]>,

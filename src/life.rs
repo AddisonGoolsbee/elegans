@@ -192,6 +192,10 @@ pub struct Setup {
     tail: [(f32, usize); LANES],
     /// Windows from one drop, poke or fade to the next.
     gap: [usize; LANES],
+    /// Windows repellent stays on the nose for, if it stays and then goes.
+    stays: [usize; LANES],
+    /// Whether the repellent that falls on all of it stays on the plate, so it has to crawl out through it.
+    soaks: [bool; LANES],
     /// Whether repellent falls on all of it at once, as strong on the tail as `tail` says next to the nose.
     soaked: [bool; LANES],
     /// Share of the background salt lost each second while it fades.
@@ -215,6 +219,8 @@ pub fn lesson(seed: u32, lesson: Lesson) -> Setup {
     let mut rise = [0.0; LANES];
     let mut lead = [0; LANES];
     let mut soaked = [false; LANES];
+    let mut soaks = [false; LANES];
+    let mut stays = [0; LANES];
     let mut gap = [lesson.backs().saturating_add(AFTER); LANES];
     for l in 0..PAIR {
         // Plates differ: wetter or drier, softer or firmer.
@@ -235,6 +241,7 @@ pub fn lesson(seed: u32, lesson: Lesson) -> Setup {
         let (poke, early, twin) = (u(20f32.ln(), 450f32.ln()).exp() as usize, u(90.0, 130.0) as usize, u(0.0, 1.0) < 0.25);
         let weak = u(0.03f32.ln(), 0.0).exp();
         let soon = u(2.0, 5.0) as usize;
+        let (puddle, ends, stay) = (u(0.0, 1.0) < 0.6, u(0.0, 1.0) < 0.5, u(1.0, 3.0) as usize);
         let (wet, soak, behind) = (u(0.0, 1.0) < 0.5, u(100.0, 1100.0) as usize, u(0.5, 1.2));
         let drops = match lesson {
             Lesson::Gaits => (drops.0, usize::MAX, 0),
@@ -248,6 +255,7 @@ pub fn lesson(seed: u32, lesson: Lesson) -> Setup {
             dish.drag[1][l] *= slip;
             heading[l] = ahead;
             soaked[l] = whole;
+            soaks[l] = whole && puddle;
             if matches!(lesson, Lesson::Fore | Lesson::All) && (whole || matches!(task, Task::Drop | Task::Both | Task::Front)) {
                 gap[l] = soon;
             }
@@ -255,6 +263,10 @@ pub fn lesson(seed: u32, lesson: Lesson) -> Setup {
                 _ if whole => (drop[l], tail[l]) = ((weak, soak.min(soon * WINDOW - CLEAR), drops.2), (behind, 0)),
                 Task::Drop | Task::Both => {
                     drop[l] = if task == Task::Drop && held { (drops.0, usize::MAX, drops.2) } else { drops };
+                    if task == Task::Drop && held && ends && matches!(lesson, Lesson::Fore | Lesson::All) {
+                        (drop[l].1, stays[l], gap[l]) = (stay * WINDOW, stay, stay + AFTER);
+                        continue;
+                    }
                     if task == Task::Drop && !held && twin && matches!(lesson, Lesson::Fore | Lesson::All) {
                         (drop[l], lead[l], gap[l]) = ((strong, drops.1, drops.2), early, soon.max(3));
                         continue;
@@ -288,7 +300,7 @@ pub fn lesson(seed: u32, lesson: Lesson) -> Setup {
             }
         }
     }
-    Setup { dish, heading, start, lesson, drop, lead, rise, tail, gap, soaked, fade, seed }
+    Setup { dish, heading, start, lesson, drop, lead, rise, tail, gap, stays, soaks, soaked, fade, seed }
 }
 
 /// Windows of crawling on after a drop, the first of them to change over.
@@ -301,6 +313,12 @@ const DELAY: usize = 50;
 const FADING: usize = 220;
 /// Getting this much farther from the salt in a window counts as leaving, mm. Crawling straight away is 0.8.
 const LEAVING: f32 = 0.3;
+
+/// Repellent left on a worm some seconds after a drop like the page's fell on it: it backs up, then crawls out.
+fn puddle(since: f32) -> f32 {
+    let out = 0.23 * (since - 2.5).max(0.0);
+    (-out * out / 0.98).exp()
+}
 
 impl Setup {
     pub fn task(&self, l: usize) -> Task {
@@ -338,7 +356,7 @@ impl Setup {
 
     /// Whether it should back up only briefly, with the turn right after.
     fn darts(&self, l: usize) -> bool {
-        let brief = matches!(self.lesson, Lesson::Fore | Lesson::All) && self.drop[l].1 != usize::MAX;
+        let brief = matches!(self.lesson, Lesson::Fore | Lesson::All) && self.drop[l].1 != usize::MAX && self.stays[l] == 0;
         matches!(self.task(l), Task::Fade | Task::Front) || self.soaked[l] || brief && matches!(self.task(l), Task::Drop | Task::Both)
     }
 
@@ -376,10 +394,11 @@ impl Setup {
             // Backing up that starts late in one window ends in the next.
             return if (window - first) % self.gap[l] <= (self.lead[l] > 0) as usize { None } else { Some(Way::Ahead) };
         }
+        let backs = if self.stays[l] > 0 { self.stays[l] } else { self.lesson.backs() };
         match (window - first) % self.gap[l] {
-            w if w < self.lesson.backs() => Some(Way::Back),
+            w if w < backs => Some(Way::Back),
             // The touch comes just before this window. A worm that ignored it would back up for all of it.
-            w if w == self.lesson.backs() => None,
+            w if w == backs => None,
             _ => Some(Way::Ahead),
         }
     }
@@ -389,6 +408,17 @@ impl Setup {
         let mut out = [[0.0; LANES]; 2];
         for l in 0..LANES {
             let (strong, long, first) = self.drop[l];
+            if self.soaks[l] {
+                if let Some(since) = (k + DELAY).checked_sub(SETTLE_STEPS + first * WINDOW) {
+                    let since = (since % (self.gap[l] * WINDOW)) as f32 * DT;
+                    out = [(0, strong), (1, strong * self.tail[l].0)].map(|(end, s)| {
+                        let mut row = out[end];
+                        row[l] = s * puddle(since - 4.0 * end as f32);
+                        row
+                    });
+                }
+                continue;
+            }
             let wait = if self.lead[l] > 0 { WINDOW - self.lead[l] } else { 0 };
             let since = (k + DELAY).checked_sub(SETTLE_STEPS + first * WINDOW + wait);
             let lasts = long == usize::MAX;
