@@ -73,6 +73,6 @@ fn salt_fades_only_where_the_lesson_says() {
         let least = (0..4000)
             .map(|k| s.salt(k)[l] / s.dish.salt_base[l])
             .fold(1.0, f32::min);
-        assert_eq!(least < 0.9, s.task(l) == Task::Fade, "{least}");
+        assert_eq!(least < 0.999, s.task(l) == Task::Fade, "{least}");
     }
 }

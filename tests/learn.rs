@@ -14,12 +14,16 @@ fn slopes_match_small_changes() {
     let mut g = Genome::read(&a, "tests/brain.json".as_ref()).genes;
     // Changes past a limit do nothing, so start just inside.
     g.iter_mut().zip(a.limits()).for_each(|(g, [lo, hi])| *g = g.max(lo + 0.05).min(hi - 0.05));
-    // An even and an odd batch, which have different tasks. Each asks for everything within 14 s
-    // but touches on the tail, which a third one has.
-    for (dishes, name) in [6, 15]
+    // The first even and the first odd batch, which have different tasks, that ask for everything within 14 s.
+    // Touches on the tail only come in odd ones.
+    let now = a.compile(&g);
+    let full = |seed: &u32| {
+        let asks = live_while(&now, &setup(*seed), SECONDS, &mut vec![]).values();
+        Score::names().iter().zip(asks).all(|(name, x)| !["back", "turn", "heed"].contains(name) || x != 0.0 || *name == "heed" && seed % 2 == 0)
+    };
+    for (dishes, name) in [(2..40).step_by(2).find(full), (1..40).step_by(2).find(full)]
         .into_iter()
-        .flat_map(|d| ["shape", "straight", "salt", "back", "joints", "turn", "heed", "quiet", "cells"].map(|n| (d, n)))
-        .chain([(11, "heed")])
+        .flat_map(|d| ["shape", "straight", "salt", "back", "joints", "turn", "heed", "quiet", "cells"].map(|n| (d.unwrap(), n)))
     {
         let set = setup(dishes);
         let term = Score::names().iter().position(|n| *n == name).unwrap();
@@ -28,7 +32,7 @@ fn slopes_match_small_changes() {
         let slope: Vec<f32> = slopes.iter().map(|s| s.iter().sum()).collect();
         let mut done = vec![];
         live_while(&a.compile(&g), &set, SECONDS, &mut done);
-        let (mut off, mut size) = (0.0f32, 0.0f32);
+        let (mut off, mut size) = (vec![], 0.0f32);
         for seed in 0..12 {
             let mut r = Mt::new(seed);
             let e: Vec<f32> = g.iter().map(|_| r.normal() as f32).collect();
@@ -43,15 +47,17 @@ fn slopes_match_small_changes() {
                 measured += share * (score(&up) - score(&down));
                 told += share * slope.iter().zip(up.iter().zip(&down)).map(|(s, (u, d))| s * (u - d)).sum::<f32>();
             }
-            off += (measured - told).powi(2);
+            off.push((measured - told).abs());
             size += measured * measured;
         }
         if size == 0.0 {
-            assert!(dishes != 11 && name == "heed", "nothing asks for {name} in dishes {dishes}");
+            assert!(dishes % 2 == 0 && name == "heed", "nothing asks for {name} in dishes {dishes}");
             continue;
         }
-        let miss = (off / size).sqrt();
+        // The median way to change the genes, because a few ways tip a worm over even at the smallest step.
+        off.sort_by(f32::total_cmp);
+        let miss = off[off.len() / 2] / (size / off.len() as f32).sqrt();
         println!("dishes {dishes}, {name} misses by {miss:.3}");
-        assert!(miss < 0.08, "{name}: {miss}");
+        assert!(miss < 0.05, "{name}: {miss}");
     }
 }

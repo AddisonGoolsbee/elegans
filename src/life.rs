@@ -190,6 +190,8 @@ pub struct Setup {
     rise: Lanes,
     /// How strong repellent is on the tail, and how many windows after the nose it gets there.
     tail: [(f32, usize); LANES],
+    /// Windows from one drop, poke or fade to the next.
+    gap: [usize; LANES],
     /// Whether repellent falls on all of it at once, as strong on the tail as `tail` says next to the nose.
     soaked: [bool; LANES],
     /// Share of the background salt lost each second while it fades.
@@ -213,6 +215,7 @@ pub fn lesson(seed: u32, lesson: Lesson) -> Setup {
     let mut rise = [0.0; LANES];
     let mut lead = [0; LANES];
     let mut soaked = [false; LANES];
+    let mut gap = [lesson.backs().saturating_add(AFTER); LANES];
     for l in 0..PAIR {
         // Plates differ: wetter or drier, softer or firmer.
         let grip = u(-1.0, 1.4).exp();
@@ -231,6 +234,7 @@ pub fn lesson(seed: u32, lesson: Lesson) -> Setup {
         let strong = drops.0;
         let (poke, early, twin) = (u(20f32.ln(), 450f32.ln()).exp() as usize, u(90.0, 130.0) as usize, u(0.0, 1.0) < 0.25);
         let weak = u(0.03f32.ln(), 0.0).exp();
+        let soon = u(2.0, 5.0) as usize;
         let (wet, soak, behind) = (u(0.0, 1.0) < 0.5, u(100.0, 1100.0) as usize, u(0.5, 1.2));
         let drops = match lesson {
             Lesson::Gaits => (drops.0, usize::MAX, 0),
@@ -244,18 +248,21 @@ pub fn lesson(seed: u32, lesson: Lesson) -> Setup {
             dish.drag[1][l] *= slip;
             heading[l] = ahead;
             soaked[l] = whole;
+            if matches!(lesson, Lesson::Fore | Lesson::All) && (whole || matches!(task, Task::Drop | Task::Both | Task::Front)) {
+                gap[l] = soon;
+            }
             match task {
-                _ if whole => (drop[l], tail[l]) = ((weak, soak, drops.2), (behind, 0)),
+                _ if whole => (drop[l], tail[l]) = ((weak, soak.min(soon * WINDOW - CLEAR), drops.2), (behind, 0)),
                 Task::Drop | Task::Both => {
                     drop[l] = if task == Task::Drop && held { (drops.0, usize::MAX, drops.2) } else { drops };
                     if task == Task::Drop && !held && twin && matches!(lesson, Lesson::Fore | Lesson::All) {
-                        (drop[l], lead[l]) = ((strong, drops.1, drops.2), early);
+                        (drop[l], lead[l], gap[l]) = ((strong, drops.1, drops.2), early, soon.max(3));
                         continue;
                     }
                     // Like crawling into a patch.
                     if slow && drops.0 > 0.15 && matches!(lesson, Lesson::Fore | Lesson::All) {
                         rise[l] = climb;
-                        drop[l].1 = drop[l].1.saturating_add(climb as usize);
+                        drop[l].1 = drop[l].1.saturating_add(climb as usize).min(soon * WINDOW - CLEAR);
                     }
                 }
                 Task::Front => drop[l] = (drops.0, touch, drops.2),
@@ -281,11 +288,13 @@ pub fn lesson(seed: u32, lesson: Lesson) -> Setup {
             }
         }
     }
-    Setup { dish, heading, start, lesson, drop, lead, rise, tail, soaked, fade, seed }
+    Setup { dish, heading, start, lesson, drop, lead, rise, tail, gap, soaked, fade, seed }
 }
 
 /// Windows of crawling on after a drop, the first of them to change over.
 const AFTER: usize = 3;
+/// Steps without repellent before the next drop.
+const CLEAR: usize = 250;
 /// Steps from a drop to the backing up it should cause.
 const DELAY: usize = 50;
 /// Steps of fading salt before a worm should back up.
@@ -319,11 +328,6 @@ impl Setup {
     /// Dishes with that task, at least 1 so it can divide.
     fn count(&self, t: Task) -> f32 {
         self.lanes(t).count().max(1) as f32
-    }
-
-    /// Windows from one drop to the next.
-    fn every(&self) -> usize {
-        self.lesson.backs().saturating_add(AFTER)
     }
 
     /// Whether repellent falls on all of it at once. Real worms then back up too: a common lab test puts a drop by
@@ -370,9 +374,9 @@ impl Setup {
         if self.darts(l) || self.task(l) == Task::Rear {
             // Backing up and turning share one window, because real reversals mostly last a second or three.
             // Backing up that starts late in one window ends in the next.
-            return if (window - first) % self.every() <= (self.lead[l] > 0) as usize { None } else { Some(Way::Ahead) };
+            return if (window - first) % self.gap[l] <= (self.lead[l] > 0) as usize { None } else { Some(Way::Ahead) };
         }
-        match (window - first) % self.every() {
+        match (window - first) % self.gap[l] {
             w if w < self.lesson.backs() => Some(Way::Back),
             // The touch comes just before this window. A worm that ignored it would back up for all of it.
             w if w == self.lesson.backs() => None,
@@ -388,8 +392,8 @@ impl Setup {
             let wait = if self.lead[l] > 0 { WINDOW - self.lead[l] } else { 0 };
             let since = (k + DELAY).checked_sub(SETTLE_STEPS + first * WINDOW + wait);
             let lasts = long == usize::MAX;
-            if !matches!(self.task(l), Task::Front | Task::Rear) && (lasts && first == 0 || since.is_some_and(|s| lasts || s % (self.every() * WINDOW) < long)) {
-                let since = since.map_or(usize::MAX, |s| if lasts { s } else { s % (self.every() * WINDOW) });
+            if !matches!(self.task(l), Task::Front | Task::Rear) && (lasts && first == 0 || since.is_some_and(|s| lasts || s % (self.gap[l] * WINDOW) < long)) {
+                let since = since.map_or(usize::MAX, |s| if lasts { s } else { s % (self.gap[l] * WINDOW) });
                 out[0][l] = strong * (since as f32 / self.rise[l].max(1.0)).min(1.0);
             }
             let (strong, late) = self.tail[l];
@@ -408,7 +412,7 @@ impl Setup {
         for l in 0..LANES {
             let (_, long, first) = self.drop[l];
             let Some(since) = (k + DELAY).checked_sub(SETTLE_STEPS + first * WINDOW) else { continue };
-            let since = since % (self.every().min(1000) * WINDOW);
+            let since = since % (self.gap[l].min(1000) * WINDOW);
             match self.task(l) {
                 Task::Front if since < long => out[0][l] = 1.0,
                 Task::Rear if since < long => out[1][l] = 1.0,
@@ -427,7 +431,7 @@ impl Setup {
                 return base;
             }
             let since = (k + FADING).checked_sub(SETTLE_STEPS + self.drop[l].2 * WINDOW);
-            let since = since.map_or(usize::MAX, |s| s % (self.every() * WINDOW));
+            let since = since.map_or(usize::MAX, |s| s % (self.gap[l] * WINDOW));
             let lost = if since < FADING + WINDOW { since.min(FADING) } else { (2 * FADING + WINDOW).saturating_sub(since) };
             base * (-self.fade[l] * lost as f32 * DT).exp()
         })
@@ -516,7 +520,7 @@ impl Asks {
         let leaving = |l: usize, i: usize| i > 0 && self.far[i][l] - self.far[i - 1][l] > LEAVING;
         let free = |l: usize| set.task(l).seeks() && leaving(l, i) && self.way[i - 1][l] == Some(Way::Ahead);
         let cue: [_; LANES] = std::array::from_fn(|l| set.cue(l, i));
-        self.sharp.push(std::array::from_fn(|l| cue[l].is_none() && (set.soaked[l] || !matches!(set.task(l), Task::Tail | Task::Rear)) && !(set.lead[l] > 0 && (i - set.drop[l].2) % set.every() == 0)));
+        self.sharp.push(std::array::from_fn(|l| cue[l].is_none() && (set.soaked[l] || !matches!(set.task(l), Task::Tail | Task::Rear)) && !(set.lead[l] > 0 && (i - set.drop[l].2) % set.gap[l] == 0)));
         self.heed.push(std::array::from_fn(|l| {
             set.task(l) == Task::Rear && cue[l].is_none()
         }));
@@ -684,10 +688,10 @@ fn per_turn(n: f32, set: &Setup) -> f32 {
     WINDOW as f32 / n / set.seekers().count().max(1) as f32 / (full * full)
 }
 
-/// Least and most radians of a turn that leaves what it met behind, 120 degrees either way round. Filmed worms off
+/// Least and most radians of a turn that leaves what it met behind, 120 to 170 degrees. Filmed worms off
 /// food turned 92 to 153 degrees after backing up for 1.5 s or more (medians, 14 turns). Real ones also over-turn past 180 through the
 /// belly side (Broekmans et al. 2016).
-const AWAY: [f32; 2] = [2.1, 4.2];
+const AWAY: [f32; 2] = [2.1, 3.0];
 /// Falling this far short costs 1, which is what not turning at all does.
 const SHARP: f32 = 2.1;
 /// Turned this far toward its back, a worm goes on that way. A guess that leaves most turns to the belly.
