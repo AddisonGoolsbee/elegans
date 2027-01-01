@@ -143,7 +143,7 @@ pub struct Score {
     /// 0 for a sharp turn after backing up as big as real ones, -1 for going on the way it came. Where
     /// salt fades it also loses for ending up far from where it turned back.
     pub turn: f32,
-    /// 0 for speeding up after a touch on the tail, -1 or so for crawling on as before.
+    /// Like `shape`, for a quicker crawl after a touch on the tail.
     pub heed: f32,
     /// 0 when the touch neurons are silent in worms nothing touches, as real ones are, -1 when they always fire.
     pub quiet: f32,
@@ -221,7 +221,7 @@ pub fn lesson(seed: u32, lesson: Lesson) -> Setup {
         let touch = u(20.0, 80.0) as usize;
         let (slow, climb) = (u(0.0, 1.0) < 0.5, u(50.0, 300.0));
         let strong = drops.0;
-        let (poke, early, twin) = (u(35f32.ln(), 350f32.ln()).exp() as usize, u(90.0, 130.0) as usize, u(0.0, 1.0) < 0.25);
+        let (poke, early, twin) = (u(100f32.ln(), 450f32.ln()).exp() as usize, u(90.0, 130.0) as usize, u(0.0, 1.0) < 0.25);
         let weak = u(0.03f32.ln(), 0.0).exp();
         let drops = match lesson {
             Lesson::Gaits => (drops.0, usize::MAX, 0),
@@ -517,15 +517,17 @@ impl Way {
 #[derive(Clone, Copy)]
 pub(crate) struct Fit {
     way: Way,
+    /// How fast the crawl should be, next to the usual one.
+    rhythm: f32,
     sum: [f32; JOINTS],
     square: [f32; JOINTS],
     cos: [f32; JOINTS],
     sin: [f32; JOINTS],
 }
 
-pub(crate) fn angle(k: usize) -> f32 {
-    TAU * 2.0 * (k % WINDOW) as f32 / WINDOW as f32
-}
+/// Real worms sped up by about 30% on average for a second or two after a touch on the tail (Liu et al. 2022,
+/// figure 2j, 1671 touches).
+const DASH: f32 = 1.3;
 
 /// Sum of squares of the real crawl over a window.
 pub(crate) const POWER: f32 = (JOINTS * WINDOW) as f32 / 2.0;
@@ -541,11 +543,20 @@ fn dizzy(turns: f32) -> f32 {
 
 impl Fit {
     pub(crate) fn new(way: Way) -> Self {
-        Self { way, sum: [0.0; JOINTS], square: [0.0; JOINTS], cos: [0.0; JOINTS], sin: [0.0; JOINTS] }
+        Self { way, rhythm: 1.0, sum: [0.0; JOINTS], square: [0.0; JOINTS], cos: [0.0; JOINTS], sin: [0.0; JOINTS] }
+    }
+
+    /// For a window of a worm: what it was asked to do, or a quicker crawl after a touch on the tail.
+    fn asked(asks: &Asks, i: usize, l: usize) -> Self {
+        Self { rhythm: if asks.heed[i][l] { DASH } else { 1.0 }, ..Self::new(asks.way[i][l].unwrap_or(Way::Ahead)) }
+    }
+
+    fn angle(&self, k: usize) -> f32 {
+        self.rhythm * TAU * 2.0 * (k % WINDOW) as f32 / WINDOW as f32
     }
 
     pub(crate) fn add(&mut self, k: usize, curvature: &[Lanes; JOINTS], l: usize) {
-        let (s, c) = angle(k).sin_cos();
+        let (s, c) = self.angle(k).sin_cos();
         let bend = self.way.real().0;
         for j in 0..JOINTS {
             let x = curvature[j][l] / bend[j];
@@ -649,25 +660,6 @@ fn undarted(from: [f32; 2], to: [f32; 2], facing: f32) -> (f32, [f32; 2], f32) {
     (off * off, [-c * by_back, -s * by_back], by_back * (x * s - y * c))
 }
 
-/// How much farther a worm should crawl after a touch on the tail than right before it, mm. Real ones sped up by
-/// about 30% on average for a second or two (Liu et al. 2022, figure 2j, 1671 touches), and ours make 0.28.
-/// Asking for a ratio instead would reward crawling slowly all the time.
-const DASH: f32 = 0.085;
-/// Steps before the window after a touch that the crawl before it is measured from and to. The dash is measured
-/// over as many steps from the start of the window.
-const BEFORE: [usize; 2] = [DELAY + DART - 1, DELAY];
-
-/// Price of speeding up less than that, and its slopes by where the worm is at the start and end of both
-/// stretches and by where it faces. Crawling on as before costs about 0.7.
-fn undashed(at: [[f32; 2]; 4], facing: f32) -> (f32, [[f32; 2]; 4], f32) {
-    let (s, c) = facing.sin_cos();
-    let change = |a: usize| at[3][a] - at[2][a] - at[1][a] + at[0][a];
-    let (x, y) = (change(0), change(1));
-    let off = ((x * c + y * s - DASH) / 0.1).min(0.0);
-    let by = 2.0 * off / 0.1;
-    (off * off, [1.0, -1.0, -1.0, 1.0].map(|w| [w * by * c, w * by * s]), by * (y * c - x * s))
-}
-
 /// Turns a minute a worm and its mirror twin share over a window, which can't be steering.
 fn curl(turned: &Lanes, l: usize) -> f32 {
     0.5 * (turned[l] + turned[(l + PAIR) % LANES]) * 60.0 / TAU / (WINDOW as f32 * DT)
@@ -728,7 +720,7 @@ pub fn live(b: &Brain, set: &Setup, seconds: f32) -> Score {
     let mut fits = [Fit::new(Way::Ahead); LANES];
     let mut asks = Asks::default();
     let mut out = Score::default();
-    let (mut seen, mut trail) = (vec![], Vec::with_capacity(steps));
+    let mut seen = vec![];
     let mut spin = 0.0;
     let late = (LATE * seconds / DT) as usize;
     let mut from = [0.0f32; LANES];
@@ -742,7 +734,6 @@ pub fn live(b: &Brain, set: &Setup, seconds: f32) -> Score {
         d.salt_base = set.salt(k);
         w.poke = set.touch(k);
         w.step(b, &d);
-        trail.push(w.body.center);
         if span.contains(&k) {
             let at = k - span.start;
             let i = at / WINDOW;
@@ -750,16 +741,11 @@ pub fn live(b: &Brain, set: &Setup, seconds: f32) -> Score {
                 asks.next(set, &w.body.center);
                 was = w.body.center;
                 plan = std::array::from_fn(|l| ((asks.way[i][l] == Some(Way::Ahead)).then(|| wanted(&w.body.center, &w.body.angle, set, l)).flatten(), facing(&w.body.angle, l)));
-                fits = std::array::from_fn(|l| Fit::new(asks.way[i][l].unwrap_or(Way::Ahead)));
+                fits = std::array::from_fn(|l| Fit::asked(&asks, i, l));
             }
             if at % WINDOW == DART - 1 {
                 for l in (0..LANES).filter(|&l| asks.sharp[i][l] && set.darts(l)) {
                     out.turn -= undarted(was.map(|a| a[l]), w.body.center.map(|a| a[l]), plan[l].1).0;
-                }
-                let first = k + 1 - DART;
-                for l in (0..LANES).filter(|&l| asks.heed[i][l]) {
-                    let at = [first - BEFORE[0], first - BEFORE[1], first, k].map(|k| trail[k].map(|a| a[l]));
-                    out.heed -= undashed(at, plan[l].1).0;
                 }
             }
             if (at + 1) % WINDOW == 0 {
@@ -811,6 +797,7 @@ pub fn live(b: &Brain, set: &Setup, seconds: f32) -> Score {
                         None => {}
                     }
                 }
+                out.heed += (0..LANES).filter(|&l| asks.heed[i][l]).map(|l| fits[l].shape()).sum::<f32>();
                 seen.push(fits);
             }
         }

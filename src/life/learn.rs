@@ -123,7 +123,7 @@ fn rewind(b: &Brain, shots: &[Shot], set: &Setup, aim: &Aim, slopes: &mut Slopes
         .step_by(WINDOW)
         .map(|first| {
             std::array::from_fn(|l| {
-                let mut f = Fit::new(asks.way[(first - span.start) / WINDOW][l].unwrap_or(Way::Ahead));
+                let mut f = Fit::asked(&asks, (first - span.start) / WINDOW, l);
                 (0..WINDOW).for_each(|k| f.add(k, &shots[first + k + 1].curvature, l));
                 (f.best().0, f)
             })
@@ -216,13 +216,16 @@ fn rewind(b: &Brain, shots: &[Shot], set: &Setup, aim: &Aim, slopes: &mut Slopes
                 let (start, fit) = &fits[at / WINDOW][l];
                 let (real_bend, phase) = fit.way.real();
                 let price = |j: usize| {
+                    if asks.heed[at / WINDOW][l] {
+                        return 2.0 / POWER * heed / asks.heeded();
+                    }
                     asks.way[at / WINDOW][l].map_or(0.0, |w| {
                         let whole = if w == Way::Ahead { shape } else { back };
                         2.0 / POWER * ((whole + 2.0 * joints * missed[w as usize][j]) / asked[w as usize])
                     })
                 };
                 for j in 0..JOINTS {
-                    let (ahead, real) = (angle(at) + start + phase[j]).sin_cos();
+                    let (ahead, real) = (fit.angle(at) + start + phase[j]).sin_cos();
                     bend[j][l] = (price(j) * (real + fit.mean(j) - now.curvature[j][l] / real_bend[j])
                         - on_start[at / WINDOW][l] * ahead)
                         / real_bend[j];
@@ -274,19 +277,6 @@ fn rewind(b: &Brain, shots: &[Shot], set: &Setup, aim: &Aim, slopes: &mut Slopes
                     body.center[a][l] -= if at == 0 { -price } else { price } * by_end[a];
                 }
                 if at == 0 {
-                    (0..LINKS).for_each(|i| body.angle[i][l] -= price * by_facing / LINKS as f32);
-                }
-            }
-        }
-        for (i, heeds) in asks.heed.iter().enumerate() {
-            let first = span.start + i * WINDOW;
-            let steps = [first - BEFORE[0], first - BEFORE[1], first, first + DART - 1];
-            let Some(p) = steps.iter().position(|&s| s == k) else { continue };
-            for l in (0..LANES).filter(|&l| heeds[l]) {
-                let (_, by, by_facing) = undashed(steps.map(|s| shots[s + 1].center.map(|a| a[l])), facing(&shots[first + 1].angle, l));
-                let price = heed / asks.heeded();
-                (0..2).for_each(|a| body.center[a][l] -= price * by[p][a]);
-                if p == 2 {
                     (0..LINKS).for_each(|i| body.angle[i][l] -= price * by_facing / LINKS as f32);
                 }
             }

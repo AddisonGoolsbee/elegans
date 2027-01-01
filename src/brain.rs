@@ -351,6 +351,10 @@ impl Anatomy {
         for (k, _) in self.data.chemical.iter().enumerate().filter(|(_, e)| e.3 != 0.0) {
             out[self.at.synapse + self.pair[k]] = [-4.0, 3.0];
         }
+        // Real touch neurons answer a touch fully.
+        for s in [Sense::FrontTouch, Sense::BackTouch] {
+            out[self.at.sense + s as usize] = [3.0, 3.0];
+        }
         out
     }
 
