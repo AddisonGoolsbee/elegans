@@ -119,6 +119,8 @@ const SETTLE: f32 = 2.0;
 const SETTLE_STEPS: usize = (SETTLE / DT) as usize;
 /// Share of a life after which being near the salt counts.
 const LATE: f32 = 0.5;
+/// Least distance the salt score is a share of, mm, for worms that start at the salt.
+const STAYING: f32 = 2.0;
 
 /// Turning rate toward salt straight to one side, rad/s. Real worms' turning follows the sine of the
 /// angle to the salt (Iino & Yoshida 2009). The size is a guess, about 8 degrees a second.
@@ -242,6 +244,7 @@ pub fn lesson(seed: u32, lesson: Lesson) -> Setup {
         let weak = u(0.03f32.ln(), 0.0).exp();
         let soon = u(2.0, 5.0) as usize;
         let (puddle, ends, stay) = (u(0.0, 1.0) < 0.6, u(0.0, 1.0) < 0.5, u(1.0, 3.0) as usize);
+        let (home, near) = (u(0.0, 1.0) < 0.5, u(0.2, 1.5));
         let (wet, soak, behind) = (u(0.0, 1.0) < 0.5, u(100.0, 1100.0) as usize, u(0.5, 1.2));
         let drops = match lesson {
             Lesson::Gaits => (drops.0, usize::MAX, 0),
@@ -290,7 +293,9 @@ pub fn lesson(seed: u32, lesson: Lesson) -> Setup {
                 _ => {}
             }
             if task.seeks() {
-                start[l] = far;
+                // Some start at the salt, because the others have little life left to stay there once they find it.
+                let far = if home && task == Task::Salt && matches!(lesson, Lesson::Fore | Lesson::All) { near } else { far };
+                start[l] = far.max(STAYING);
                 let b = &mut dish.salt[0];
                 b.x[l] = far * (ahead + side).cos();
                 b.y[l] = far * (ahead + side).sin();
