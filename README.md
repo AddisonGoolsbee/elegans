@@ -38,6 +38,7 @@ target/release/elegans learn runs/mine.json --lesson all --dishes 2 --gens 9000 
 target/release/elegans hone runs/honed.json --from runs/mine.json --tries 2000   # then small random changes, kept when the worm does better
 target/release/elegans exam runs/mine.json    # one grade for everything it can do, on dishes it never trained on
 target/release/elegans lab runs/mine.json     # against published measurements of real worms
+cargo run --release --example atlas runs/mine.json runs/pokes.csv 3 50 500 7 && uv run data/atlas.py runs/pokes.csv   # poke each neuron, against real worms
 ./build-web.sh runs/mine.json                 # put it on the page
 ./stamp.sh                                    # after editing anything in docs/, or browsers mix old and new files
 ```
