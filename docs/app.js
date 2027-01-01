@@ -11,7 +11,7 @@ async function fetchBrain(name) {
   return { generations: [...new Uint32Array(b, 4, n)], genes: b.slice(4 + 4 * n) };
 }
 let live = local && (await json("live/list"));
-const [T, { brainView, girth }, { dishView }, { meters }, wasm, brain, shape, info] = await Promise.all([
+const [T, { brainView }, { dishView }, { meters }, wasm, brain, shape, info] = await Promise.all([
   import("./lib/three.js" + version), import("./brain.js" + version), import("./dish.js" + version), import("./meters.js" + version),
   WebAssembly.instantiateStreaming(get("worm.wasm")), json("data/brain.json"), json("data/shape.json"),
   local
@@ -83,7 +83,7 @@ function twins(i) {
 }
 
 // Dish and brain
-const dish = dishView($("dish"), girth), view = brainView(T, $("brain"), $("labels"), neurons, kindOf, shape, [...brain.chemical, ...brain.gap]);
+const dish = dishView($("dish")), view = brainView(T, $("brain"), $("labels"), neurons, kindOf, shape, [...brain.chemical, ...brain.gap]);
 const marks = [], dead = new Set(), firing = new Set();
 let picked = new Set(), hover = -1, speed = 1, paused = false, pace = 0, told = null, clock = 0;
 const WATCH = 4;
@@ -171,7 +171,7 @@ if (!document.fullscreenEnabled) $("full").remove();
 else $("full").onclick = () => (document.fullscreenElement ? document.exitFullscreen() : $("side").requestFullscreen());
 document.onfullscreenchange = () => { const on = !!document.fullscreenElement; $("full").setAttribute("aria-label", on ? "Leave full screen" : "Full screen"); on ? $("side").append($("meters"), $("now")) : $("foot").prepend($("card"), $("meters"), $("now")); };
 function ruler() {
-  const f = dish.field(), mm = [0.5, 1, 2, 5, 10].find((v) => v / f >= 0.12) ?? 10, text = `${mm} mm`;
+  const f = dish.field(), mm = [0.1, 0.2, 0.5, 1, 2, 5, 10].find((v) => v / f >= 0.12) ?? 10, text = `${mm} mm`;
   $("scale").style.width = `${(100 * mm) / f}%`;
   if ($("scale").textContent !== text) $("scale").textContent = text;
 }
@@ -231,7 +231,7 @@ function frame(t) {
   was = t;
   if (!paused) { owed += dt * speed; const n = Math.floor(owed / DT); owed -= n * DT; advance(n); }
   const o = look();
-  dish.draw({ body: o.body, marks: [...marks.filter((m) => m.kind === 0), ...soaked()], goal: marks.at(-1), dt, speed });
+  dish.draw({ body: o.body, marks: [...marks.filter((m) => m.kind === 0), ...soaked()], goal: marks.at(-1), dt, speed, throat: o.organ[0] });
   meter.draw(o); ruler();
   const tags = NOTICE.filter((n) => felt[n.k] > 0.15 && !dead.has(n.i)).sort((a, b) => felt[b.k] - felt[a.k]).slice(0, 3).map((n) => ({ i: n.i, html: `${twins(n.i).name} <b>${n.text}</b>` }));
   for (const i of new Set([hover, ...picked])) if (i >= 0) { const k = tags.findIndex((g) => g.i === i); if (k >= 0) tags.splice(k, 1); tags.unshift({ i, html: i === hover ? `${neurons[i].name} <b>${job(i)}</b>` : neurons[i].name }); }
@@ -291,4 +291,4 @@ if (local) {
     else if (document.activeElement !== $("which")) draw();
   }, 5000);
 }
-window.worm = { look, stage: W, at: stage, choose, view, state: () => ({ pace, felt: [...felt], marks, clock }) };
+window.worm = { look, dish, stage: W, at: stage, choose, view, state: () => ({ pace, felt: [...felt], marks, clock }) };
