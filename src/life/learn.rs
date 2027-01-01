@@ -265,6 +265,20 @@ fn rewind(b: &Brain, shots: &[Shot], set: &Setup, aim: &Aim, slopes: &mut Slopes
                 }
             }
         }
+        if span.contains(&k) && [0, DART - 1].contains(&((k - span.start) % WINDOW)) {
+            let (i, at) = ((k - span.start) / WINDOW, (k - span.start) % WINDOW);
+            let (start, end) = (&shots[span.start + i * WINDOW + 1], &shots[span.start + i * WINDOW + DART]);
+            for l in (0..LANES).filter(|&l| asks.sharp[i][l] && set.darts(l)) {
+                let (_, by_end, by_facing) = undarted(start.center.map(|a| a[l]), end.center.map(|a| a[l]), facing(&start.angle, l));
+                let price = turn / asks.turned();
+                for a in 0..2 {
+                    body.center[a][l] -= if at == 0 { -price } else { price } * by_end[a];
+                }
+                if at == 0 {
+                    (0..LINKS).for_each(|i| body.angle[i][l] -= price * by_facing / LINKS as f32);
+                }
+            }
+        }
         if k >= late {
             for l in set.lanes(Task::Salt) {
                 let (dx, dy) = (d.salt[0].x[l] - now.center[0][l], d.salt[0].y[l] - now.center[1][l]);

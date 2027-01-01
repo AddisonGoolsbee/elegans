@@ -56,7 +56,10 @@ pub enum Lesson {
     Switch,
     /// Find salt too, with drops that last as long as the backing up, and touches on the tail.
     Hold,
-    /// The same with brief drops, fading salt and touches in front. What brains are scored on.
+    /// The same with brief drops, fading salt and touches in front, but none on the tail. Too much practice at
+    /// breaking off a retreat unlearns the retreat.
+    Fore,
+    /// The same with touches on the tail. What brains are scored on.
     All,
 }
 
@@ -68,7 +71,8 @@ impl Lesson {
             Lesson::Gaits => [Bare, Bare, Bare, Drop, Drop, Drop, Tail, Tail],
             Lesson::Switch => [Bare, Bare, Drop, Drop, Drop, Drop, Tail, Tail],
             Lesson::Hold => [Bare, Salt, Salt, Salt, Drop, Drop, Tail, Rear],
-            Lesson::All if seed % 2 == 0 => [Bare, Salt, Salt, Fade, Both, Rear, Drop, Tail],
+            Lesson::Fore | Lesson::All if seed % 2 == 0 => [Bare, Salt, Salt, Fade, Both, Both, Drop, Tail],
+            Lesson::Fore => [Bare, Salt, Salt, Fade, Both, Front, Drop, Drop],
             Lesson::All => [Bare, Salt, Salt, Fade, Both, Front, Rear, Drop],
         }
     }
@@ -78,7 +82,7 @@ impl Lesson {
         match self {
             Lesson::Gaits => usize::MAX,
             Lesson::Switch => 2,
-            Lesson::Hold | Lesson::All => 1,
+            Lesson::Hold | Lesson::Fore | Lesson::All => 1,
         }
     }
 }
@@ -226,7 +230,7 @@ pub fn lesson(seed: u32, lesson: Lesson) -> Setup {
         let drops = match lesson {
             Lesson::Gaits => (drops.0, usize::MAX, 0),
             Lesson::Switch | Lesson::Hold => (drops.0, DELAY + lesson.backs() * WINDOW, drops.2),
-            Lesson::All => (weak, drops.1, drops.2),
+            Lesson::Fore | Lesson::All => (weak, drops.1, drops.2),
         };
         let task = lesson.tasks(seed)[l];
         for (l, side) in [(l, side), (l + PAIR, -side)] {
@@ -236,12 +240,12 @@ pub fn lesson(seed: u32, lesson: Lesson) -> Setup {
             match task {
                 Task::Drop | Task::Both => {
                     drop[l] = if task == Task::Drop && held { (drops.0, usize::MAX, drops.2) } else { drops };
-                    if task == Task::Drop && !held && twin && lesson == Lesson::All {
+                    if task == Task::Drop && !held && twin && matches!(lesson, Lesson::Fore | Lesson::All) {
                         (drop[l], lead[l]) = ((strong, drops.1, drops.2), early);
                         continue;
                     }
                     // Like crawling into a patch.
-                    if slow && drops.0 > 0.15 && lesson == Lesson::All {
+                    if slow && drops.0 > 0.15 && matches!(lesson, Lesson::Fore | Lesson::All) {
                         rise[l] = climb;
                         drop[l].1 = drop[l].1.saturating_add(climb as usize);
                     }
@@ -635,6 +639,21 @@ const ROOM: f32 = 0.4;
 /// Price of moving that far, next to not turning at all.
 const STAY: f32 = 0.25;
 
+/// Steps a worm should spend backing up after a touch in front or as salt fades, the median of 689 filmed
+/// reversals, and how far that should take it, mm. The distance is a guess from how fast ours back up.
+const DART: usize = 120;
+const DARTED: f32 = 0.2;
+
+/// Price of backing up less than that, and its slopes by where the worm starts, ends and faces at the start.
+/// Crawling on costs about 1.4.
+fn undarted(from: [f32; 2], to: [f32; 2], facing: f32) -> (f32, [f32; 2], f32) {
+    let (s, c) = facing.sin_cos();
+    let (x, y) = (to[0] - from[0], to[1] - from[1]);
+    let off = ((-(x * c + y * s) - DARTED) / (2.0 * DARTED)).min(0.0);
+    let by_back = off / DARTED;
+    (off * off, [-c * by_back, -s * by_back], by_back * (x * s - y * c))
+}
+
 /// Turns a minute a worm and its mirror twin share over a window, which can't be steering.
 fn curl(turned: &Lanes, l: usize) -> f32 {
     0.5 * (turned[l] + turned[(l + PAIR) % LANES]) * 60.0 / TAU / (WINDOW as f32 * DT)
@@ -717,6 +736,11 @@ pub fn live(b: &Brain, set: &Setup, seconds: f32) -> Score {
                 was = w.body.center;
                 plan = std::array::from_fn(|l| ((asks.way[i][l] == Some(Way::Ahead)).then(|| wanted(&w.body.center, &w.body.angle, set, l)).flatten(), facing(&w.body.angle, l)));
                 fits = std::array::from_fn(|l| Fit::new(asks.way[i][l].unwrap_or(Way::Ahead)));
+            }
+            if at % WINDOW == DART - 1 {
+                for l in (0..LANES).filter(|&l| asks.sharp[i][l] && set.darts(l)) {
+                    out.turn -= undarted(was.map(|a| a[l]), w.body.center.map(|a| a[l]), plan[l].1).0;
+                }
             }
             if (at + 1) % WINDOW == 0 {
                 for l in 0..LANES {
