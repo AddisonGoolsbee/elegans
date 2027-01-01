@@ -290,7 +290,7 @@ fn rewind(b: &Brain, shots: &[Shot], set: &Setup, aim: &Aim, slopes: &mut Slopes
             for l in set.lanes(Task::Salt) {
                 let (dx, dy) = (d.salt[0].x[l] - now.center[0][l], d.salt[0].y[l] - now.center[1][l]);
                 let r = dx.hypot(dy).max(1e-3);
-                if r < 2.0 * set.start[l] {
+                if r < 4.0 * set.start[l] {
                     body.center[0][l] += on_goal / set.start[l] * dx / r;
                     body.center[1][l] += on_goal / set.start[l] * dy / r;
                 }

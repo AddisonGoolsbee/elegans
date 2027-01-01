@@ -222,7 +222,7 @@ pub fn lesson(seed: u32, lesson: Lesson) -> Setup {
         let late = (u(0.2, 1.0), u(0.0, 2.0) as usize);
         let held = u(0.0, 1.0) < 0.5;
         // Real ones are faint. The strong ones are there to learn from first, as with the pokes.
-        let rate = u(0.05f32.ln(), 0.6f32.ln()).exp();
+        let rate = u(0.005f32.ln(), 0.6f32.ln()).exp();
         let touch = u(15.0, 80.0) as usize;
         let (slow, climb) = (u(0.0, 1.0) < 0.5, u(50.0, 300.0));
         let strong = drops.0;
@@ -858,7 +858,7 @@ pub fn live_while(b: &Brain, set: &Setup, seconds: f32, done: &mut Done) -> Scor
         if k >= late {
             for l in set.lanes(Task::Salt) {
                 let far = (w.body.center[0][l] - d.salt[0].x[l]).hypot(w.body.center[1][l] - d.salt[0].y[l]);
-                out.salt += (1.0 - far / set.start[l]).max(-1.0) / (steps - late) as f32 / set.count(Task::Salt);
+                out.salt += (1.0 - far / set.start[l]).max(-3.0) / (steps - late) as f32 / set.count(Task::Salt);
             }
         }
     }

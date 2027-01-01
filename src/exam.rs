@@ -138,7 +138,7 @@ const STEADY: usize = 1200;
 /// Steps in one stride.
 const STRIDE: usize = 182;
 const SALT: f32 = 60.0;
-const KINDS: usize = 17;
+const KINDS: usize = 18;
 
 fn salted(x: f32, sigma: f32) -> Plate {
     let mut d = plate_of(false);
@@ -219,7 +219,7 @@ pub fn exam(a: &Anatomy, genes: &[f32], paper: u32) -> Exam {
                 10 => poke(s, 1, 50),
                 11 => drip(s, 0.7, 500),
                 13 => poke(s, 0, 20),
-                14 => film(b, salted(9.0, 2.5), fan(0.1), 110 + s, 24000, &|_, _, _| {}),
+                14 => film(b, salted(7.0, 2.5), fan(0.4), 110 + s, 24000, &|_, _, _| {}),
                 15 => {
                     let mut d = salted(6.0, 2.0);
                     patch(&mut d, 2.5, [0.0; LANES]);
@@ -228,8 +228,9 @@ pub fn exam(a: &Anatomy, genes: &[f32], paper: u32) -> Exam {
                 16 => {
                     let mut d = salted(5.0, 2.5);
                     d.salt_base = [50.0; LANES];
-                    film(b, d, fan(0.1), 130 + s, 24000, &|_, _, _| {})
+                    film(b, d, fan(0.4), 130 + s, 24000, &|_, _, _| {})
                 }
+                17 => fade(s + 4, 0.01),
                 _ => {
                     let mut d = salted(5.0, 2.5);
                     d.drag.iter_mut().flatten().for_each(|x| *x *= 4.0);
@@ -242,7 +243,7 @@ pub fn exam(a: &Anatomy, genes: &[f32], paper: u32) -> Exam {
     films.sort_by_key(|f| f.0);
     let mut sets: Vec<Vec<Film>> = (0..KINDS).map(|_| vec![]).collect();
     films.into_iter().for_each(|(t, f)| sets[t].push(f));
-    let [plain, salt, behind, narrow, edge, weak, strong, held, fades, front, back, long, grippy, brief, distant, hidden, salty] = sets.try_into().ok().unwrap();
+    let [plain, salt, behind, narrow, edge, weak, strong, held, fades, front, back, long, grippy, brief, distant, hidden, salty, slow] = sets.try_into().ok().unwrap();
     // Windows of steady crawling, and of backing up from repellent that stays.
     let gait = |f: &[Film], way: usize, windows: usize| {
         let seen: Vec<&Fit> = f.iter().flat_map(|f| f.fits[way][..windows].as_flattened()).collect();
@@ -315,9 +316,9 @@ pub fn exam(a: &Anatomy, genes: &[f32], paper: u32) -> Exam {
             mark("find salt", reach(&salt, 5.0), 0.5, 1.0),
             mark("find salt behind repellent", reach(&behind, 5.0), 0.3, 1.0),
             mark("the same, a narrow drop", reach(&hidden, 6.0), 0.0, 1.0),
-            mark("find salt 9 mm away", reach(&distant, 9.0), 0.3, 1.0),
+            mark("find salt 7 mm away in any direction", reach(&distant, 7.0), 0.3, 1.0),
             mark("stay at salt on a grippy plate", stays(&grippy, 5.0), 0.3, 1.0),
-            mark("stay at salt on a salty plate", stays(&salty, 5.0), 0.3, 1.0),
+            mark("the same on a salty plate", stays(&salty, 5.0), 0.3, 1.0),
             mark("stay at a narrow drop", share(worms(&narrow).map(|(f, l)| late(f, l, 1.95) < 4.5)), 0.5, 1.0),
             mark("how close it stays, mm", at(worms(&narrow).map(|(f, l)| late(f, l, 1.95)).collect(), 0.5, 9.0), 1.6, 0.6),
             mark("time backing up at salt, s", at(runs.iter().map(|r| (r.3 - r.2) as f32 * DT).collect(), 0.5, 9.0), 5.0, 1.8),
@@ -339,6 +340,7 @@ pub fn exam(a: &Anatomy, genes: &[f32], paper: u32) -> Exam {
         ]),
         ("salt fading", vec![
             mark("back up when salt fades", backs(&fades), 0.3, 1.0),
+            mark("the same, fading 1% a second", share(slow.iter().enumerate().flat_map(|(s, f)| (0..LANES).map(move |l| f.backing(l, when(s as u32 + 4), when(s as u32 + 4) + 800) > 0.5))), 0.0, 0.8),
             mark("turn when salt fades, deg", at(every(&fades, &|f, l, w| turn(f, l, w, w + 900)), 0.5, 0.0), 30.0, 140.0),
         ]),
         ("front touch", vec![
