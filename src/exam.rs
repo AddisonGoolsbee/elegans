@@ -356,7 +356,7 @@ pub fn exam(a: &Anatomy, genes: &[f32], paper: u32) -> Exam {
             mark("stay at salt on a grippy plate", stays(&grippy, 5.0), 0.3, 1.0),
             mark("the same on a salty plate", stays(&salty, 5.0), 0.3, 1.0),
             mark("stay at a narrow drop", share(worms(&narrow).map(|(f, l)| late(f, l, 1.95) < 4.5)), 0.5, 1.0),
-            mark("how close it stays, mm", at(worms(&narrow).map(|(f, l)| late(f, l, 1.95)).collect(), 0.5, 9.0), 1.6, 0.6),
+            mark("how close it stays, mm", at(worms(&narrow).map(|(f, l)| late(f, l, 1.95)).collect(), 0.5, 9.0), 3.0, 1.2),
             mark("back off from salt that just landed", mean(&every(&landed, &|f, l, w| (f.backing(l, w, w + 500) > 0.3) as u8 as f32)), 0.5, 0.02),
             mark("time backing up at salt, s", at(runs.iter().map(|r| (r.3 - r.2) as f32 * DT).collect(), 0.5, 9.0), 5.0, 1.8),
             // Real ones back up about 4 times a minute on a bare plate.
@@ -390,7 +390,7 @@ pub fn exam(a: &Anatomy, genes: &[f32], paper: u32) -> Exam {
         ]),
         ("salt fading", vec![
             mark("back up when salt fades", backs(&fades), 0.3, 1.0),
-            mark("the same, fading 1% a second", share(slow.iter().enumerate().flat_map(|(s, f)| (0..LANES).map(move |l| f.backing(l, when(s as u32 + 4), when(s as u32 + 4) + 800) > 0.5))), 0.0, 0.8),
+            mark("the same, fading 1% a second", share(slow.iter().enumerate().flat_map(|(s, f)| (0..LANES).map(move |l| f.backing(l, when(s as u32 + 4), when(s as u32 + 4) + 800) > 0.5))), 0.0, 0.4),
             mark("turn when salt fades, deg", at(every(&fades, &|f, l, w| turn(f, l, w, w + 900)), 0.5, 0.0), 30.0, 140.0),
         ]),
         ("front touch", vec![

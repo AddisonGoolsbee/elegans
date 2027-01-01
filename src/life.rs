@@ -266,7 +266,7 @@ pub fn lesson(seed: u32, lesson: Lesson) -> Setup {
         let late = (u(0.2, 1.0), if matches!(lesson, Lesson::Fore | Lesson::All) { 1 + u(0.0, 2.0) as usize } else { u(0.0, 2.0) as usize });
         let held = u(0.0, 1.0) < 0.5;
         // Real ones are faint. The strong ones are there to learn from first, as with the pokes.
-        let rate = u(0.005f32.ln(), 0.6f32.ln()).exp();
+        let rate = u(0.03f32.ln(), 0.6f32.ln()).exp();
         let touch = u(15.0, 80.0) as usize;
         let (slow, climb) = (u(0.0, 1.0) < 0.5, u(50.0, 300.0));
         let strong = drops.0;
@@ -354,9 +354,9 @@ const DELAY: usize = 50;
 const FADING: usize = 220;
 /// Getting this much farther from the salt in a window counts as leaving, mm. Crawling straight away is 0.8.
 const LEAVING: f32 = 0.3;
-/// Share of the salt around it a worm has to lose in a window before it should turn back. The faintest fades
-/// lose 1% before they ask for it.
-const LOST: f32 = 0.05;
+/// Share of the salt around it a worm has to lose in a window before it should turn back. A guess: real worms turn
+/// more often as salt falls (Pierce-Shimomura et al. 1999), but not at every dip, or they would never crawl on.
+const LOST: f32 = 0.15;
 
 /// Repellent left on a worm some seconds after a drop like the page's fell on it: it backs up, then crawls out.
 pub(crate) fn puddle(since: f32) -> f32 {
@@ -609,7 +609,8 @@ impl Asks {
         let leaving = |l: usize, i: usize| i > 0 && self.far[i][l] - self.far[i - 1][l] > LEAVING;
         let free = |l: usize| set.task(l).seeks() && leaving(l, i) && self.way[i - 1][l] == Some(Way::Ahead);
         let lost = |l: usize| set.salt_at(l, self.far[i][l]) < (1.0 - LOST) * set.salt_at(l, self.far[i - 1][l]);
-        let back = |l: usize| set.task(l) == Task::Salt && free(l) && lost(l);
+        let rested = |l: usize| i < 2 || self.way[i - 2][l] == Some(Way::Ahead);
+        let back = |l: usize| set.task(l) == Task::Salt && free(l) && rested(l) && lost(l);
         let cue: [_; LANES] = std::array::from_fn(|l| set.cue(l, i));
         let back: [_; LANES] = std::array::from_fn(back);
         self.sharp.push(std::array::from_fn(|l| back[l] || cue[l].is_none() && (set.soaked[l] || !matches!(set.task(l), Task::Tail | Task::Rear)) && !(set.lead[l] > 0 && (i - set.drop[l].2) % set.gap[l] == 0)));
