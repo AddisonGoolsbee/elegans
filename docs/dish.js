@@ -38,8 +38,8 @@ float grains(vec2 p, float full) {
   return high;
 }`;
 const FULL = `${COMMON}
-uniform vec2 cam; uniform float field; out vec2 at, screen;
-void main() { screen = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 4.0 - 1.0; at = cam + screen * 0.5 * field; gl_Position = vec4(screen, 0, 1); }`;
+uniform vec2 cam, field; out vec2 at, screen;
+void main() { vec2 p = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 4.0 - 1.0; at = cam + p * 0.5 * field; screen = p * field / max(field.x, field.y); gl_Position = vec4(p, 0, 1); }`;
 
 // Light coming up through the plate, uneven like a real lamp, then the camera's own grain and dust. Drops are tinted by their real spread.
 const AGAR = `
@@ -108,7 +108,7 @@ void main() {
   color = vec4(0.5 + 1.5 * tone, speck, 0, 1);
 }`;
 const GROUND = `${COMMON}${AGAR}
-uniform sampler2D surface; uniform float across;
+uniform sampler2D surface; uniform vec2 across;
 in vec2 at, screen; out vec4 color;
 void main() {
   vec2 seen = texture(surface, at / across).xy;
@@ -118,7 +118,7 @@ void main() {
 }`;
 
 const TRACK_VERTEX = `${COMMON}
-uniform vec2 cam; uniform float field;
+uniform vec2 cam, field;
 layout(location = 0) in vec2 place; layout(location = 1) in vec2 more; out vec2 v;
 void main() { v = more; gl_Position = vec4((place - cam) / (0.5 * field), 0, 1); }`;
 const TRACK_PIXEL = `${COMMON}
@@ -126,13 +126,13 @@ in vec2 v; out vec4 color;
 void main() { color = vec4(0.12, 0.13, 0.11, 0.30 * v.y * exp(-4.0 * v.x * v.x)); }`;
 
 const WORM_VERTEX = `${COMMON}
-uniform vec2 cam; uniform float field;
+uniform vec2 cam, field;
 layout(location = 0) in vec2 place; layout(location = 1) in vec3 more; layout(location = 2) in vec2 ahead;
 out vec2 q, dir, at, screen; out float r;
-void main() { at = place; q = more.xy; r = more.z; dir = ahead; screen = (place - cam) / (0.5 * field); gl_Position = vec4(screen, 0, 1); }`;
+void main() { at = place; q = more.xy; r = more.z; dir = ahead; screen = (place - cam) / (0.5 * max(field.x, field.y)); gl_Position = vec4((place - cam) / (0.5 * field), 0, 1); }`;
 // Where a spot inside the body is now. Organs are loose: they slide to the inside of a bend and get squeezed along it, each grain a little differently.
 const INNER = `${COMMON}
-uniform sampler2D spine; uniform vec2 cam; uniform float field, plump, time, throat, dot_, share;
+uniform sampler2D spine; uniform vec2 cam, field; uniform float plump, time, throat, dot_, share;
 void spot(vec2 p, float loose, vec2 own, out vec2 at, out vec2 head) {
   float n = clamp(p.x * ${(LINKS * FINE).toFixed(1)} + ${PAST.toFixed(1)}, 0.0, ${(LINKS * FINE + 2 * PAST).toFixed(1)} - 0.001); int i = int(n);
   vec4 b = mix(texelFetch(spine, ivec2(i, 1), 0), texelFetch(spine, ivec2(i + 1, 1), 0), fract(n));
@@ -325,12 +325,12 @@ void main() {
 }`;
 
 const OVER = `${COMMON}
-uniform float field, soft; uniform vec4 ring; uniform vec4 arrow; uniform vec2 cam;
+uniform float soft, lens; uniform vec4 ring, arrow; uniform vec2 cam, field;
 in vec2 at, screen; out vec4 color;
 void main() {
-  float r = length(screen), dark = 0.20 * smoothstep(0.60, 0.96, r) + 0.78 * smoothstep(0.955, 1.0, r);
+  float r = length(screen), dark = lens * (0.20 * smoothstep(0.60, 0.96, r) + 0.78 * smoothstep(0.955, 1.0, r));
   color = vec4(0, 0, 0, dark);
-  if (ring.w > 0.0) { float d = abs(length(at - ring.xy) - ring.z) / field; color = mix(color, vec4(0.08, 0.08, 0.07, 1), ring.w * smoothstep(2.4 * soft, 1.0 * soft, d)); }
+  if (ring.w > 0.0) { float d = abs(length(at - ring.xy) - ring.z) / field.x; color = mix(color, vec4(0.08, 0.08, 0.07, 1), ring.w * smoothstep(2.4 * soft, 1.0 * soft, d)); }
   if (arrow.w >= 0.0) {
     vec2 d = arrow.xy, p = vec2(dot(screen, d), dot(screen, vec2(-d.y, d.x))) - vec2(0.925, 0.0);
     float tip = max(-0.022 - p.x, abs(p.y) * 0.85 + p.x * 0.5 - 0.016);
@@ -379,22 +379,22 @@ export function dishView(canvas) {
   }
   const organs = innards(), round = loaded(organs.blobs, [4, 4, 4], 1), tiny = loaded(organs.dust, [4, 4, 4], 1), long = loaded(organs.cords, [4, 4, 2], 0);
   const spine = gl.createTexture(), bones = new Float32Array(ROWS * 8), insides = gl.createTexture(), paint = gl.createFramebuffer();
-  let plump = 1, painted = 0, shrink = 1;
+  let plump = 1, painted = [0, 0], shrink = 1;
   gl.bindTexture(gl.TEXTURE_2D, spine); gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA32F, ROWS, 2);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
   // Everything inside adds up, as it does when light passes through all of it.
   function look(throat) {
     gl.bindFramebuffer(gl.FRAMEBUFFER, paint);
-    if (painted !== canvas.width) {
-      painted = canvas.width; gl.bindTexture(gl.TEXTURE_2D, insides);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, painted, painted, 0, gl.RGBA, gl.HALF_FLOAT, null);
+    if (painted[0] !== canvas.width || painted[1] !== canvas.height) {
+      painted = [canvas.width, canvas.height]; gl.bindTexture(gl.TEXTURE_2D, insides);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, ...painted, 0, gl.RGBA, gl.HALF_FLOAT, null);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, insides, 0);
     }
     // Nothing in there is sharper than 0.4 microns, so up close it needs fewer pixels.
     const dot = Math.max(field / canvas.width, 0.0004), few = Math.max(0.12, Math.min(1, 0.0014 / dot));
     shrink = field / canvas.width / dot;
-    gl.viewport(0, 0, painted * shrink, painted * shrink);
+    gl.viewport(0, 0, painted[0] * shrink, painted[1] * shrink);
     gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); gl.blendFunc(gl.ONE, gl.ONE); gl.bindTexture(gl.TEXTURE_2D, spine);
     for (const [kind, { vao, count }, share] of [[cord, long, 1], [blob, round, 1], [blob, tiny, few]]) {
       const at = use(kind);
@@ -404,8 +404,16 @@ export function dishView(canvas) {
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   }
 
-  let w = 1, field = USUAL, want = USUAL, cam = null, trail = [], ring = null, time = 0;
-  new ResizeObserver(() => { w = canvas.clientWidth; canvas.width = canvas.height = Math.round(w * Math.min(devicePixelRatio || 1, 2)); }).observe(canvas);
+  let w = 1, h = 1, field = USUAL, want = USUAL, cam = null, trail = [], ring = null, time = 0;
+  new ResizeObserver(() => {
+    const before = least();
+    w = canvas.clientWidth; h = canvas.clientHeight;
+    const by = before / least(); field *= by; want *= by;
+    const fine = Math.min(devicePixelRatio || 1, 2, Math.sqrt(4.5e6 / (w * h)));
+    canvas.width = Math.round(w * fine); canvas.height = Math.round(h * fine);
+  }).observe(canvas);
+  // field is how many mm the view is across, and least is how many it shows along its shorter side, which stays the same when its shape changes.
+  const across = () => Math.max(1, w / h), least = () => field / across();
 
   // A smooth line through the middle of the links, carried on a little past both ends.
   function bend(body) {
@@ -448,41 +456,42 @@ export function dishView(canvas) {
     path.send(2 * n);
     return 2 * n;
   }
-  function use({ p, at }) { gl.useProgram(p); if (at.cam) gl.uniform2f(at.cam, ...cam); if (at.field) gl.uniform1f(at.field, field); return at; }
+  function use({ p, at }) { gl.useProgram(p); if (at.cam) gl.uniform2f(at.cam, ...cam); if (at.field) gl.uniform2f(at.field, field, (field * canvas.height) / canvas.width); return at; }
 
   // The surface wraps around its texture, so a moving camera only needs the strips that just came into view.
   // During a zoom the last one is stretched, and drawn again only when it no longer covers the view or gets too coarse, at half detail until the zoom settles.
   const surface = gl.createTexture(), press = gl.createFramebuffer();
-  let kept = { size: 0, field: 0 };
+  let kept = { field: 0 };
   function agar(marks) {
     const still = Math.abs(want / field - 1) < 0.03, keep = field <= kept.field && field >= kept.field * (still ? 0.94 : 0.6) && (kept.sharp || !still);
     const sharp = keep ? kept.sharp : still, made = keep ? kept.field : still || field < kept.field ? Math.max(want, field) : Math.max(want, 1.25 * field);
-    const wide = Math.round(canvas.width * (sharp ? 1 : 0.5)), size = wide + STRIP + 4, dot = made / wide, food = marks.filter((m) => m.kind === 0).map((m) => [m.x, m.y]).join(), [x, y] = cam.map((c) => STRIP * Math.floor((c / dot - wide / 2 - 2) / STRIP));
+    const view = [canvas.width, canvas.height].map((n) => Math.round(n * (sharp ? 1 : 0.5))), [wide, high] = view.map((n) => n + STRIP + 4), dot = made / view[0], food = marks.filter((m) => m.kind === 0).map((m) => [m.x, m.y]).join(), [x, y] = cam.map((c, k) => STRIP * Math.floor((c / dot - view[k] / 2 - 2) / STRIP));
     gl.bindFramebuffer(gl.FRAMEBUFFER, press); gl.bindTexture(gl.TEXTURE_2D, surface);
-    if (kept.size !== size) {
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, size, size, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    const fits = kept.wide === wide && kept.high === high;
+    if (!fits) {
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, wide, high, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, surface, 0);
     }
-    const same = kept.size === size && kept.dot === dot && kept.food === food, dx = same ? x - kept.x : size, dy = same ? y - kept.y : size, strips = [];
-    if (Math.abs(dx) >= size || Math.abs(dy) >= size) strips.push([x, y, size, size]);
+    const same = fits && kept.dot === dot && kept.food === food, dx = same ? x - kept.x : wide, dy = same ? y - kept.y : high, strips = [];
+    if (Math.abs(dx) >= wide || Math.abs(dy) >= high) strips.push([x, y, wide, high]);
     else {
-      if (dx) strips.push([dx > 0 ? x + size - dx : x, y, Math.abs(dx), size]);
-      if (dy) strips.push([x, dy > 0 ? y + size - dy : y, size, Math.abs(dy)]);
+      if (dx) strips.push([dx > 0 ? x + wide - dx : x, y, Math.abs(dx), high]);
+      if (dy) strips.push([x, dy > 0 ? y + high - dy : y, wide, Math.abs(dy)]);
     }
-    kept = { size, dot, food, x, y, field: made, sharp };
+    kept = { wide, high, dot, food, x, y, field: made, sharp };
     if (strips.length) {
       const at = use(lay); light(at, marks); gl.uniform1f(at.dot_, made / canvas.width); gl.uniform1f(at.pixel, dot);
-      gl.viewport(0, 0, size, size); gl.enable(gl.SCISSOR_TEST); gl.bindVertexArray(blank);
-      for (const [l, b, long, tall] of strips) for (let i = Math.floor(l / size); i * size < l + long; i++) for (let j = Math.floor(b / size); j * size < b + tall; j++) {
-        const x0 = Math.max(l, i * size), y0 = Math.max(b, j * size);
-        gl.scissor(x0 - i * size, y0 - j * size, Math.min(l + long, (i + 1) * size) - x0, Math.min(b + tall, (j + 1) * size) - y0);
-        gl.uniform2f(at.from, i * size * dot, j * size * dot); gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.viewport(0, 0, wide, high); gl.enable(gl.SCISSOR_TEST); gl.bindVertexArray(blank);
+      for (const [l, b, long, tall] of strips) for (let i = Math.floor(l / wide); i * wide < l + long; i++) for (let j = Math.floor(b / high); j * high < b + tall; j++) {
+        const x0 = Math.max(l, i * wide), y0 = Math.max(b, j * high);
+        gl.scissor(x0 - i * wide, y0 - j * high, Math.min(l + long, (i + 1) * wide) - x0, Math.min(b + tall, (j + 1) * high) - y0);
+        gl.uniform2f(at.from, i * wide * dot, j * high * dot); gl.drawArrays(gl.TRIANGLES, 0, 3);
       }
       gl.disable(gl.SCISSOR_TEST);
     }
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    return size * dot;
+    return [wide * dot, high * dot];
   }
 
   const spots = new Float32Array(MARKS * 4), kinds = new Float32Array(MARKS);
@@ -492,30 +501,33 @@ export function dishView(canvas) {
   }
 
   return {
-    zoomed: (by) => (want = Math.min(WHOLE, Math.max(NEAR, by ? want * by : USUAL))),
+    zoomed: (by) => (want = across() * Math.min(WHOLE, Math.max(NEAR, by ? (want * by) / across() : USUAL))),
     field: () => field,
     walked: (x, y) => { const p = trail.at(-1); if (p && Math.hypot(x - p[0], y - p[1]) < 0.008) return; trail.push([x, y]); if (trail.length > TRACK) trail.shift(); },
-    where: (e) => { const r = canvas.getBoundingClientRect(), z = field / w; return [(e.clientX - r.left - w / 2) * z + cam[0], (w / 2 - e.clientY + r.top) * z + cam[1]]; },
+    where: (e) => { const r = canvas.getBoundingClientRect(), z = field / w; return [(e.clientX - r.left - w / 2) * z + cam[0], (h / 2 - e.clientY + r.top) * z + cam[1]]; },
     touched: (x, y) => (ring = { x, y, t: 0 }),
-    draw({ body, marks, goal, dt, speed, throat }) {
+    draw({ body, marks, goal, dt, speed, throat, bare }) {
       time += dt;
       const mid = [body[24], body[25]];
       if (!cam) cam = [...mid];
+      // Bare, every corner stays on the agar.
+      const corner = Math.hypot(1, h / w) / 2;
+      if (bare) { want = Math.min(want, 25.9 / corner); field = Math.min(field, 25.9 / corner); }
       field = Math.abs(want / field - 1) < 0.002 ? want : field * (want / field) ** Math.min(1, dt * 10);
-      const off = [mid[0] - cam[0], mid[1] - cam[1]], far = Math.hypot(...off), slack = Math.max(0, field - 0.9) * 0.17;
+      const off = [mid[0] - cam[0], mid[1] - cam[1]], far = Math.hypot(...off), slack = Math.max(0, least() - 0.9) * 0.17;
       if (far > slack) for (const k of [0, 1]) cam[k] += off[k] * (1 - slack / far) * Math.min(1, dt * 3 * Math.sqrt(speed));
       // Zoomed out, the plate stays in the middle instead of the worm.
-      const out = Math.hypot(...cam), room = Math.max(0, WHOLE / 2 - field / 2);
+      const out = Math.hypot(...cam), room = Math.max(0, bare ? 25.9 - field * corner : WHOLE / 2 - least() / 2);
       if (out > room) for (const k of [0, 1]) cam[k] *= room / out;
 
       gl.enable(gl.BLEND);
       gl.viewport(0, 0, canvas.width, canvas.height);
       bend(body); look(throat);
       gl.disable(gl.BLEND);
-      const across = agar(marks);
+      const spread = agar(marks);
       gl.viewport(0, 0, canvas.width, canvas.height);
       let at = use(ground);
-      light(at, marks); gl.uniform1f(at.time, time); gl.uniform1f(at.across, across);
+      light(at, marks); gl.uniform1f(at.time, time); gl.uniform2f(at.across, ...spread);
       gl.bindVertexArray(blank); gl.drawArrays(gl.TRIANGLES, 0, 3);
 
       gl.enable(gl.BLEND);
@@ -528,9 +540,9 @@ export function dishView(canvas) {
       if (ring && (ring.t += dt) > 0.7) ring = null;
       const dx = goal ? goal.x - cam[0] : 0, dy = goal ? goal.y - cam[1] : 0, away = Math.hypot(dx, dy);
       at = use(over);
-      gl.uniform1f(at.soft, 1 / canvas.width);
+      gl.uniform1f(at.soft, 1 / canvas.width); gl.uniform1f(at.lens, bare ? 0 : 1);
       gl.uniform4f(at.ring, ring?.x ?? 0, ring?.y ?? 0, ((6 + 40 * (ring?.t ?? 0)) * field) / w, ring ? 1 - ring.t / 0.7 : 0);
-      gl.uniform4f(at.arrow, dx / (away || 1), dy / (away || 1), 0, away > field / 2 + (goal?.kind === 0 ? 1 : 0) ? goal.kind : -1);
+      gl.uniform4f(at.arrow, dx / (away || 1), dy / (away || 1), 0, !bare && away > field / 2 + (goal?.kind === 0 ? 1 : 0) ? goal.kind : -1);
       gl.bindVertexArray(blank); gl.drawArrays(gl.TRIANGLES, 0, 3);
       gl.bindVertexArray(null);
     },

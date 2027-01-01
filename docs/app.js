@@ -168,8 +168,7 @@ $("dish").addEventListener("wheel", (e) => { e.preventDefault(); dish.zoomed(Mat
 $("in").onclick = () => dish.zoomed(1 / 1.6);
 $("out").onclick = () => dish.zoomed(1.6);
 if (!document.fullscreenEnabled) $("full").remove();
-else $("full").onclick = () => (document.fullscreenElement ? document.exitFullscreen() : $("side").requestFullscreen());
-document.onfullscreenchange = () => { const on = !!document.fullscreenElement; $("full").setAttribute("aria-label", on ? "Leave full screen" : "Full screen"); on ? $("side").append($("meters"), $("now")) : $("foot").prepend($("card"), $("meters"), $("now")); };
+else $("full").onclick = () => $("lens").requestFullscreen();
 function ruler() {
   const f = dish.field(), mm = [0.1, 0.2, 0.5, 1, 2, 5, 10].find((v) => v / f >= 0.12) ?? 10, text = `${mm} mm`;
   $("scale").style.width = `${(100 * mm) / f}%`;
@@ -230,12 +229,12 @@ function frame(t) {
   const dt = Math.min((t - was) / 1000, 0.1);
   was = t;
   if (!paused) { owed += dt * speed; const n = Math.floor(owed / DT); owed -= n * DT; advance(n); }
-  const o = look();
-  dish.draw({ body: o.body, marks: [...marks.filter((m) => m.kind === 0), ...soaked()], goal: marks.at(-1), dt, speed, throat: o.organ[0] });
+  const o = look(), bare = !!document.fullscreenElement;
+  dish.draw({ body: o.body, marks: [...marks.filter((m) => m.kind === 0), ...soaked()], goal: marks.at(-1), dt, speed, throat: o.organ[0], bare });
   meter.draw(o); ruler();
   const tags = NOTICE.filter((n) => felt[n.k] > 0.15 && !dead.has(n.i)).sort((a, b) => felt[b.k] - felt[a.k]).slice(0, 3).map((n) => ({ i: n.i, html: `${twins(n.i).name} <b>${n.text}</b>` }));
   for (const i of new Set([hover, ...picked])) if (i >= 0) { const k = tags.findIndex((g) => g.i === i); if (k >= 0) tags.splice(k, 1); tags.unshift({ i, html: i === hover ? `${neurons[i].name} <b>${job(i)}</b>` : neurons[i].name }); }
-  view.draw({ body: o.body, fire: o.fire, muscle: o.muscle, throat: o.organ[0], dead, picked, tags, dt, time: t / 1000 });
+  if (!bare) view.draw({ body: o.body, fire: o.fire, muscle: o.muscle, throat: o.organ[0], dead, picked, tags, dt, time: t / 1000 });
   if (Math.abs(t - spoke) > 400) { spoke = t; const s = words(o); if ($("now").textContent !== s) $("now").textContent = s; }
   requestAnimationFrame(frame);
 }
