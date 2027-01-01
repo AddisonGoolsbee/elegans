@@ -372,10 +372,12 @@ pub fn exam(a: &Anatomy, genes: &[f32], paper: u32) -> Exam {
             mark("back up when it lands on the whole worm", mean(&every(&soaked, &|f, l, w| (f.backing(l, w, w + 400) > 0.5) as u8 as f32)), 0.2, 1.0),
             mark("turn after that, deg ", at(every(&soaked, &|f, l, w| turn(f, l, w, w + 1000)), 0.5, 0.0), 20.0, 90.0),
             mark("the same after 2 minutes, near salt", mean(&every(&late_soaked, &|f, l, w| (f.backing(l, 12000 + w, 12400 + w) > 0.5) as u8 as f32)), 0.5, 1.0),
-            mark("back up again from one 12 s later", mean(&every(&again, &|f, l, w| (f.backing(l, w + 1200, w + 1600) > 0.5) as u8 as f32)), 0.2, 1.0),
+            // Real worms tire of it too: at 10 s apart some studies see them react less often, others nearly as often
+            // (AAAS 2012 paper 8006, Ardiel et al. 2017).
+            mark("back up again from one 12 s later", mean(&every(&again, &|f, l, w| (f.backing(l, w + 1200, w + 1600) > 0.5) as u8 as f32)), 0.2, 0.8),
             mark("back up from five more, 10 s apart", mean(&every(&row, &|f, l, w| {
                 mean(&(1..ROW.0).map(|i| (f.backing(l, w + i * ROW.1, w + i * ROW.1 + 500) > 0.5) as u8 as f32).collect::<Vec<_>>())
-            })), 0.2, 1.0),
+            })), 0.2, 0.8),
             mark("turn after it, deg", at(every(&strong, &|f, l, w| turn(f, l, w, w + 800)), 0.5, 0.0), 30.0, 120.0),
             // Filmed reversals mostly lasted 1 to 3 s.
             mark("how long a brief drop sets it back, s", at(every(&strong, &|f, l, w| f.backing(l, w, w + 1000)), 0.5, 9.0), 6.0, 3.0),

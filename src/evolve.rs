@@ -93,7 +93,15 @@ pub fn examine(a: &Anatomy, genes: &[f32], on: Lesson, seeds: std::ops::Range<u3
     Score::from_values(sum)
 }
 
-/// Adam, with a rate that falls along a cosine and a slight pull back to the starting genes.
+/// Share of its running slope a gene keeps each step.
+const MEMORY: f32 = 0.98;
+/// A gene only moves as far as its slope stands out from this many times what luck would give. Without that most of
+/// every step is luck, and a trained brain wanders off: `examples/stray.rs` measures it.
+const DOUBT: f32 = 2.0;
+/// Papers of the exam brains are picked on, and grades without a new best before training goes back to the best.
+const PICKED_ON: [u32; 2] = [0, 3];
+const PATIENCE: usize = 15;
+
 /// A score this far under the best means the brain has tipped over, and training goes back.
 const FALL: f32 = 2.5;
 /// How far behavior may slip from its best while neurons are taught to fire as recorded: they get full steps down to
@@ -109,6 +117,7 @@ const BLEND: f32 = 0.005;
 /// Share of worms that start a life rested. The others carry on from one before, about 3 lives back on average.
 const RESTED: f64 = 0.25;
 
+/// Adam, with a rate that falls along a cosine, that leaves genes alone while it can't tell which way is better.
 struct Climb {
     mean: Vec<f32>,
     square: Vec<f32>,
@@ -130,11 +139,14 @@ impl Climb {
         let rate = self.rate * (0.1 + 0.9 * (0.5 - 0.5 * (std::f32::consts::PI * left).cos()));
         for i in 0..genes.len() {
             let (m, v) = (&mut self.mean[i], &mut self.square[i]);
-            *m += 0.1 * (slope[i] - *m);
-            *v += 0.01 * (slope[i] * slope[i] - *v);
-            let (mh, vh) = (*m / (1.0 - 0.9f32.powi(seen as i32)), *v / (1.0 - 0.99f32.powi(seen as i32)));
-            genes[i] += rate * a.scale[i] * mh / (vh.sqrt() + 1e-6);
-            genes[i] += 2e-3 * rate * (a.start[i] - genes[i]);
+            *m += (1.0 - MEMORY) * (slope[i] - *m);
+            *v += 0.1 * (1.0 - MEMORY) * (slope[i] * slope[i] - *v);
+            let old = |keep: f32| 1.0 - keep.powi(seen as i32);
+            let (mh, vh) = (*m / old(MEMORY), *v / old(1.0 - 0.1 * (1.0 - MEMORY)));
+            let sure = mh / (vh.sqrt() + 1e-6);
+            // What a slope of pure noise would still average to over the steps it remembers.
+            let luck = ((1.0 - MEMORY) / (1.0 + MEMORY) * (2.0 - old(MEMORY)) / old(MEMORY)).sqrt();
+            genes[i] += rate * a.scale[i] * sure.signum() * (sure.abs() - DOUBT * luck).max(0.0);
             genes[i] = genes[i].clamp(self.limits[i][0], self.limits[i][1]);
         }
     }
@@ -236,7 +248,9 @@ pub fn learn(a: &Anatomy, mut from: Genome, plan: &Course, out: &Path) -> Genome
     let worth = |s: &Score| s.total(1.0) + if plan.cells > 0.0 { WORTH * s.cells } else { 0.0 };
 
     let mut saved = clock.elapsed();
-    let mut best = exam(a, &from.genes, 0).grade();
+    let picked = |genes: &[f32]| PICKED_ON.map(|p| exam(a, genes, p).grade()).iter().sum::<f32>() / PICKED_ON.len() as f32;
+    let mut best = picked(&from.genes);
+    let (mut top, mut since) = (from.genes.clone(), 0);
     let s = score(a, &from.genes, plan.lesson, plan.seconds);
     let mut good = s.total(1.0);
     // The best score so far, and what training goes back to when it falls.
@@ -295,11 +309,24 @@ pub fn learn(a: &Anatomy, mut from: Genome, plan: &Course, out: &Path) -> Genome
             let s = report(a, &mut from, plan.lesson, plan.seconds, clock, out);
             good = good.max(s.total(1.0));
             let total = worth(&s);
-            let grade = exam(a, &from.genes, 0).grade();
+            let grade = picked(&from.genes);
             println!("grade {grade:.1}, push on neurons {push:.2}");
             if grade > best {
-                best = grade;
+                (best, since) = (grade, 0);
+                top.clone_from(&from.genes);
                 from.write(a, &out.with_extension("best"));
+            } else {
+                since += 1;
+            }
+            if since == PATIENCE {
+                since = 0;
+                from.genes.clone_from(&top);
+                at.clone_from(&top);
+                climb = Climb::new(a, climb.rate, plan.gens);
+                climb_cells = Climb::new(a, 0.0, plan.gens);
+                fresh = g;
+                println!("no better for a while, back to grade {best:.1}");
+                continue;
             }
             if total > peak.0 {
                 peak = (total, from.genes.clone());
