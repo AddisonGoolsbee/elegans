@@ -41,14 +41,11 @@ const FULL = `${COMMON}
 uniform vec2 cam, field; out vec2 at, screen;
 void main() { vec2 p = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 4.0 - 1.0; at = cam + p * 0.5 * field; screen = p * field / max(field.x, field.y); gl_Position = vec4(p, 0, 1); }`;
 
-// Light coming up through the plate, uneven like a real lamp, then the camera's own grain and dust. Drops are tinted by their real spread.
+// Light coming up through the plate, uneven like a real lamp, then the camera's own grain. Drops are tinted by their real spread.
 const AGAR = `
 uniform vec4 marks[${MARKS}]; uniform float kinds[${MARKS}]; uniform int count; uniform float time, tint;
 float lamp(vec2 screen) {
   float l = 1.0 + 0.24 * dot(screen, vec2(-0.62, 0.78)) - 0.07 * dot(screen, screen);
-  l *= 1.0 - 0.10 * bump(length(screen - vec2(-0.52, 0.31)), 0.0, 0.010) - 0.13 * bump(length(screen - vec2(0.61, -0.38)), 0.0, 0.007) - 0.08 * bump(length(screen - vec2(0.18, 0.66)), 0.0, 0.012);
-  vec2 blur = screen - vec2(-0.08, -0.46);
-  l *= 1.0 + 0.055 * (exp(-dot(blur - vec2(0.01, 0.045), blur - vec2(0.01, 0.045)) * 330.0) - 1.3 * exp(-dot(blur + vec2(0.01, 0.045), blur + vec2(0.01, 0.045)) * 330.0));
   vec2 cell = floor(gl_FragCoord.xy * 0.5) + 131.0 * floor(mod(time * 15.0, 61.0));
   return l * (1.0 + 0.030 * (hash(cell) + hash(cell + 9.7) - 1.0));
 }
@@ -64,7 +61,7 @@ vec3 agar(vec2 at) {
   }
   return c;
 }`;
-// The agar's surface: how it catches the light, and its grit. It stays put, so it is drawn once and kept.
+// The agar's surface: how it catches the light. It stays put, so it is drawn once and kept.
 const SURFACE = `${COMMON}
 uniform vec4 marks[${MARKS}]; uniform float kinds[${MARKS}]; uniform int count; uniform vec2 from; uniform float dot_, pixel; out vec4 color;
 float lawn(vec2 at) {
@@ -88,31 +85,24 @@ float relief(vec2 p, float dot_, float food) {
   }
   if (finer > 0.0) {
     h += calm * finer * (0.5 + rough + 2.0 * food) * 0.00015 * swell(mat2(0.54, 0.84, -0.84, 0.54) * p * 310.0);
-    // Beads and dust, sharp and small.
-    h += finer * (0.0010 * grains(p * 120.0 + 31.0, 0.0025) + 0.0005 * grains(p * 310.0 + 3.0, 0.009));
-    // Short scratches, in patches, broken up so no two look alike.
-    float patch_ = smoothstep(0.52, 0.80, swell(p * 3.3 + 70.0));
-    if (patch_ > 0.0) {
-      vec2 cut = mat2(0.88, -0.47, 0.47, 0.88) * (p + 0.022 * vec2(swell(p * 17.0), swell(p * 17.0 + 5.0)));
-      h += finer * 0.00045 * patch_ * smoothstep(0.35, 0.70, swell(p * 60.0 + 12.0)) * (grains(cut * vec2(21.0, 170.0), 0.22) + 0.6 * grains(cut * vec2(47.0, 290.0) + 9.0, 0.30));
-    }
+    // Up close, the soft uneven grain of the gel itself.
+    mat2 turn = mat2(0.80, 0.60, -0.60, 0.80); vec2 gel = turn * p; gel += 0.016 * vec2(swell(gel * 37.0), swell(gel * 37.0 + 20.0)) + 0.005 * vec2(swell(p * 110.0), swell(p * 110.0 + 20.0));
+    h += (1.0 - calm) * (0.00060 * swell(gel * 34.0) + 0.00026 * swell(turn * gel * 83.0 + 11.0) + 0.00010 * swell(turn * turn * gel * 210.0 + 4.0));
   }
   return h;
 }
 void main() {
   vec2 at = from + gl_FragCoord.xy * pixel; float reach = max(0.0010, 0.75 * dot_), food = lawn(at);
   float slope = (relief(at - LIGHT * reach, dot_, food) - relief(at + LIGHT * reach, dot_, food)) / (2.0 * reach);
-  vec2 bent = at + 0.007 * (vec2(noise(at * 130.0), noise(at * 130.0 + 7.0)) - 0.5);
-  float grit = max(grains(bent * 110.0 + 31.0, 0.0012), 0.8 * grains(bent * 240.0 + 3.0, 0.004)), speck = smoothstep(0.012, 0.004, dot_) * smoothstep(0.05, 0.60, grit) * (0.4 + 0.6 * noise(at * 5.0));
   float tone = clamp(mix(1.9, 0.6, smoothstep(0.004, 0.025, dot_)) * slope, -0.30, 0.30) + 0.05 * (noise(at * 0.9 + 60.0) - 0.5);
-  color = vec4(0.5 + 1.5 * tone, speck, 0, 1);
+  color = vec4(0.5 + 1.5 * tone, 0, 0, 1);
 }`;
 const GROUND = `${COMMON}${AGAR}
 uniform sampler2D surface; uniform vec2 across;
 in vec2 at, screen; out vec4 color;
 void main() {
-  vec2 seen = texture(surface, at / across).xy;
-  vec3 c = agar(at) * lamp(screen) * (1.0 + (seen.x - 0.5) / 1.5) * (1.0 - 0.34 * seen.y);
+  float seen = texture(surface, at / across).x;
+  vec3 c = agar(at) * lamp(screen) * (1.0 + (seen - 0.5) / 1.5);
   float edge = length(at) - 26.0;
   color = vec4(c * mix(1.0, 0.30, smoothstep(0.0, 0.2, edge)) * (1.0 - 0.95 * smoothstep(0.35, 0.45, edge)), 1);
 }`;
@@ -146,7 +136,7 @@ void spot(vec2 p, float loose, vec2 own, out vec2 at, out vec2 head) {
 // Round things: droplets, nuclei, cells, eggs. Out of focus ones are softer. red is how the light catches it, green what it absorbs, blue what it gathers like a lens.
 const BLOB_VERTEX = `${INNER}
 layout(location = 0) in vec4 shape; layout(location = 1) in vec4 look; layout(location = 2) in vec4 more;
-out vec2 l; flat out vec2 size, lit; flat out vec4 how; flat out float hollow;
+out vec2 l; flat out vec2 size, lit; flat out vec4 how, lumps; flat out float hollow;
 void main() {
   vec2 at, head, own = vec2(hash(vec2(gl_InstanceID, 1)), hash(vec2(gl_InstanceID, 2))) * 2.0 - 1.0; spot(shape.xy, more.x, own, at, head);
   float c = cos(look.x), s = sin(look.x); vec2 u = vec2(c * head.x - s * head.y, s * head.x + c * head.y), w = vec2(-u.y, u.x);
@@ -154,14 +144,18 @@ void main() {
   size = max(shape.zw * plump * vec2(1.0, squeeze), 0.9 * dot_);
   float faint = min(1.0, shape.z * shape.w * plump * plump / (size.x * size.y)), soft = max(look.y, 0.6 * dot_);
   how = vec4(soft / min(size.x, size.y), look.z * faint / sqrt(share), look.w * faint / share, more.y * faint / share); hollow = more.z;
+  // Nothing alive is a perfect circle. Small things are the most uneven.
+  float a = 6.3 * hash(vec2(gl_InstanceID, 3)), b = 6.3 * hash(vec2(gl_InstanceID, 4)), uneven = mix(0.19, 0.07, smoothstep(0.002, 0.010, shape.z));
+  lumps = uneven * vec4(cos(a), sin(a), 0.6 * cos(b), 0.6 * sin(b));
   lit = vec2(dot(LIGHT, u), dot(LIGHT, w));
-  l = (vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0 - 1.0) * (size + 1.6 * soft);
+  l = (vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0 - 1.0) * (size * (1.0 + 1.6 * uneven) + 1.6 * soft);
   gl_Position = vec4((at + l.x * u + l.y * w - cam) / (0.5 * field), 0, 1);
 }`;
 const BLOB_PIXEL = `${COMMON}
-in vec2 l; flat in vec2 size, lit; flat in vec4 how; flat in float hollow; out vec4 color;
+in vec2 l; flat in vec2 size, lit; flat in vec4 how, lumps; flat in float hollow; out vec4 color;
 void main() {
-  vec2 e = l / size; float t = length(e), b = how.x, in_ = smoothstep(1.0 + b, max(0.0, 1.0 - b), t);
+  vec2 e = l / size, n = e / max(length(e), 1e-3), n2 = vec2(n.x * n.x - n.y * n.y, 2.0 * n.x * n.y), n3 = vec2(n2.x * n.x - n2.y * n.y, n2.x * n.y + n2.y * n.x);
+  float t = length(e) * (1.0 + dot(lumps, vec4(n2, n3))), b = how.x, in_ = smoothstep(1.0 + b, max(0.0, 1.0 - b), t);
   float wall = 0.07 + b, off = (t - 0.95) / wall, fall = mix(-t / sqrt(max(0.0, 1.0 - t * t) + 0.10 + b * b) * in_, -1.5 * off * exp(-off * off), hollow);
   float side = min(size.x, size.y) * dot(l / (size * size), lit) / max(t, 1e-3);
   color = vec4(how.y * fall * side, how.w * in_, how.z * (in_ * (1.0 - t * t) - 0.8 * exp(-off * off)), 0);
@@ -510,14 +504,11 @@ export function dishView(canvas) {
       time += dt;
       const mid = [body[24], body[25]];
       if (!cam) cam = [...mid];
-      // Bare, every corner stays on the agar.
-      const corner = Math.hypot(1, h / w) / 2;
-      if (bare) { want = Math.min(want, 25.9 / corner); field = Math.min(field, 25.9 / corner); }
       field = Math.abs(want / field - 1) < 0.002 ? want : field * (want / field) ** Math.min(1, dt * 10);
       const off = [mid[0] - cam[0], mid[1] - cam[1]], far = Math.hypot(...off), slack = Math.max(0, least() - 0.9) * 0.17;
       if (far > slack) for (const k of [0, 1]) cam[k] += off[k] * (1 - slack / far) * Math.min(1, dt * 3 * Math.sqrt(speed));
       // Zoomed out, the plate stays in the middle instead of the worm.
-      const out = Math.hypot(...cam), room = Math.max(0, bare ? 25.9 - field * corner : WHOLE / 2 - least() / 2);
+      const out = Math.hypot(...cam), room = Math.max(0, WHOLE / 2 - least() / 2);
       if (out > room) for (const k of [0, 1]) cam[k] *= room / out;
 
       gl.enable(gl.BLEND);
