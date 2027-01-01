@@ -72,6 +72,17 @@ pub fn prices(seeking: f32) -> [f32; TERMS] {
     })
 }
 
+/// The same with some parts at prices of their own, as in `turn=40,steer=4`.
+pub fn priced(seeking: f32, own: &str) -> [f32; TERMS] {
+    let mut out = prices(seeking);
+    for part in own.split(',').filter(|p| !p.is_empty()) {
+        let (name, price) = part.split_once('=').unwrap_or_else(|| panic!("{part} should look like turn=40"));
+        let i = Score::names().iter().position(|n| *n == name).unwrap_or_else(|| panic!("no part called {name}"));
+        out[i] = price.parse().unwrap();
+    }
+    out
+}
+
 /// What to teach.
 pub struct Aim {
     pub price: [f32; TERMS],

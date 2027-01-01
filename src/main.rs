@@ -67,6 +67,9 @@ enum Cmd {
         /// What to teach: gaits, then switch, hold and all
         #[arg(long, value_enum, default_value = "all")]
         lesson: Lesson,
+        /// Prices of single parts of the score, as in turn=40,steer=4,salt=0
+        #[arg(long, default_value = "")]
+        worth: String,
         /// Weight of finding salt next to crawling well
         #[arg(long, default_value_t = 1.0)]
         seeking: f32,
@@ -130,11 +133,11 @@ fn main() {
             let g = start.map_or_else(|| Genome::start(&a), |p| Genome::read(&a, p));
             evolve(&a, g, &Plan { pairs, gens, sigma, rate, seconds, seeking, seed }, &out);
         }
-        Cmd::Learn { out, from, gens, dishes, rate, seconds, keep, clip, shake, cells, seeking, lesson, seed } => {
+        Cmd::Learn { out, from, gens, dishes, rate, seconds, keep, clip, shake, cells, seeking, worth, lesson, seed } => {
             let a = Anatomy::load();
             let start = if out.exists() { Some(&out) } else { from.as_ref() };
             let g = start.map_or_else(|| Genome::start(&a), |p| Genome::read(&a, p));
-            learn(&a, g, &Course { dishes, gens, rate, seconds, keep, clip, shake, cells, seeking, lesson, seed }, &out);
+            learn(&a, g, &Course { dishes, gens, rate, seconds, keep, clip, shake, cells, seeking, worth, lesson, seed }, &out);
         }
         Cmd::Exam { models, paper } => {
             let a = Anatomy::load();

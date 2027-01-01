@@ -2,7 +2,7 @@
 //! ones that did better. `learn` runs lives backwards to get the slope along every gene at once.
 use crate::exam::exam;
 use crate::brain::Anatomy;
-use crate::life::learn::{Aim, prices, study};
+use crate::life::learn::{Aim, priced, study};
 use crate::life::{Lesson, PAIR, Score, TERMS, Worn, lesson, live, setup};
 use crate::rng::Mt;
 use rayon::prelude::*;
@@ -213,6 +213,9 @@ pub struct Course {
     pub shake: f32,
     /// Weight of finding salt next to crawling well.
     pub seeking: f32,
+    /// Prices of single parts of the score, in place of the usual ones. `examples/climbs.rs` shows which mixes
+    /// make which parts better: the slopes of `salt` itself make worms worse at finding it.
+    pub worth: String,
     /// How fast to teach neurons to fire as recorded, next to `rate`. They get steps of their own, because
     /// sharing them lets a strong push on neurons shrink the ones that mend the crawl.
     pub cells: f32,
@@ -225,7 +228,7 @@ pub fn learn(a: &Anatomy, mut from: Genome, plan: &Course, out: &Path) -> Genome
     let mut climb = Climb::new(a, plan.rate, plan.gens);
     let mut rng = Mt::new(plan.seed);
     let clock = std::time::Instant::now();
-    let aim = Aim { price: prices(plan.seeking), keep: plan.keep };
+    let aim = Aim { price: priced(plan.seeking, &plan.worth), keep: plan.keep };
     let on_cells = Aim { price: std::array::from_fn(|i| if i == TERMS - 1 { 1.0 } else { 0.0 }), keep: plan.keep };
     let mut climb_cells = Climb::new(a, 0.0, plan.gens);
     let extra = if plan.cells > 0.0 { (plan.dishes / 4).max(1) } else { 0 };
