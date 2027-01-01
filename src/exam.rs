@@ -138,7 +138,7 @@ const STEADY: usize = 1200;
 /// Steps in one stride.
 const STRIDE: usize = 182;
 const SALT: f32 = 60.0;
-const KINDS: usize = 13;
+const KINDS: usize = 17;
 
 fn salted(x: f32, sigma: f32) -> Plate {
     let mut d = plate_of(false);
@@ -183,8 +183,8 @@ pub fn exam(a: &Anatomy, genes: &[f32], paper: u32) -> Exam {
             d.drip[0] = [if (when(s)..when(s) + long).contains(&k) { strong } else { 0.0 }; LANES]
         })
     };
-    let poke = |s: u32, side: usize| {
-        film(b, plate_of(false), ahead, 20 + s, 3000, &move |k, _, p| p[side] = [if (when(s)..when(s) + 50).contains(&k) { 1.0 } else { 0.0 }; LANES])
+    let poke = |s: u32, side: usize, long: usize| {
+        film(b, plate_of(false), ahead, 20 + s, 3000, &move |k, _, p| p[side] = [if (when(s)..when(s) + long).contains(&k) { 1.0 } else { 0.0 }; LANES])
     };
     let fade = |s: u32, rate: f32| {
         film(b, plate_of(false), ahead, 40 + s, 3200, &move |k, d, _| {
@@ -215,12 +215,24 @@ pub fn exam(a: &Anatomy, genes: &[f32], paper: u32) -> Exam {
                     d.drip = [[if k >= 1000 { 0.7 } else { 0.0 }; LANES], [if k >= 2400 { 0.7 } else { 0.0 }; LANES]];
                 }),
                 8 => fade(s, 0.1),
-                9 => poke(s, 0),
-                10 => poke(s, 1),
+                9 => poke(s, 0, 50),
+                10 => poke(s, 1, 50),
                 11 => drip(s, 0.7, 500),
+                13 => poke(s, 0, 20),
+                14 => film(b, salted(9.0, 2.5), fan(0.1), 110 + s, 24000, &|_, _, _| {}),
+                15 => {
+                    let mut d = salted(6.0, 2.0);
+                    patch(&mut d, 2.5, [0.0; LANES]);
+                    film(b, d, fan(0.1), 120 + s, 24000, &|_, _, _| {})
+                }
+                16 => {
+                    let mut d = salted(5.0, 2.5);
+                    d.salt_base = [50.0; LANES];
+                    film(b, d, fan(0.1), 130 + s, 24000, &|_, _, _| {})
+                }
                 _ => {
                     let mut d = salted(5.0, 2.5);
-                    d.drag.iter_mut().flatten().for_each(|x| *x *= 3.0);
+                    d.drag.iter_mut().flatten().for_each(|x| *x *= 4.0);
                     film(b, d, fan(0.1), 100 + s, 24000, &|_, _, _| {})
                 }
             };
@@ -230,7 +242,7 @@ pub fn exam(a: &Anatomy, genes: &[f32], paper: u32) -> Exam {
     films.sort_by_key(|f| f.0);
     let mut sets: Vec<Vec<Film>> = (0..KINDS).map(|_| vec![]).collect();
     films.into_iter().for_each(|(t, f)| sets[t].push(f));
-    let [plain, salt, behind, narrow, edge, weak, strong, held, fades, front, back, long, grippy] = sets.try_into().ok().unwrap();
+    let [plain, salt, behind, narrow, edge, weak, strong, held, fades, front, back, long, grippy, brief, distant, hidden, salty] = sets.try_into().ok().unwrap();
     // Windows of steady crawling, and of backing up from repellent that stays.
     let gait = |f: &[Film], way: usize, windows: usize| {
         let seen: Vec<&Fit> = f.iter().flat_map(|f| f.fits[way][..windows].as_flattened()).collect();
@@ -241,7 +253,11 @@ pub fn exam(a: &Anatomy, genes: &[f32], paper: u32) -> Exam {
     let every = |f: &[Film], g: &dyn Fn(&Film, usize, usize) -> f32| -> Vec<f32> {
         f.iter().enumerate().flat_map(|(s, f)| (0..LANES).map(move |l| g(f, l, when(s as u32)))).collect()
     };
-    let reach = |f: &[Film]| share(worms(f).map(|(f, l)| (0..f.head.len()).any(|k| f.far(l, k, 5.0) < 0.8)));
+    let reach = |f: &[Film], x: f32| share(worms(f).map(|(f, l)| (0..f.head.len()).any(|k| f.far(l, k, x) < 0.8)));
+    // Still there over the last half minute.
+    let late = |f: &Film, l: usize, x: f32| (21000..24000).step_by(20).map(|k| f.far(l, k, x)).sum::<f32>() / 150.0;
+    let stays = |f: &[Film], x: f32| share(worms(f).map(|(f, l)| late(f, l, x) < 4.0));
+    let retreat: Vec<f32> = worms(&behind).chain(worms(&hidden)).flat_map(|(f, l)| f.reversals(l, 1000)).map(|(s, e)| (e - s) as f32 * DT).collect();
     let turn = |f: &Film, l: usize, w: usize, until: usize| (f.facing(l, until) - f.facing(l, w - STRIDE)).abs().to_degrees();
     let backs = |f: &[Film]| mean(&every(f, &|f, l, w| (f.backing(l, w, w + 600) > 0.5) as u8 as f32));
     let drift = every(&plain, &|f, l, _| (f.facing(l, 3800) - f.facing(l, 1000)).to_degrees() / 28.0);
@@ -258,7 +274,6 @@ pub fn exam(a: &Anatomy, genes: &[f32], paper: u32) -> Exam {
             x.sin().atan2(x.cos()).abs().to_degrees()
         })
         .collect();
-    let late = |f: &Film, l: usize| (21000..24000).step_by(20).map(|k| f.far(l, k, 1.95)).sum::<f32>() / 150.0;
     // Worms of one batch crawl nearly in step, so each batch gets its drop at one point of the stride.
     let worst = strong.iter().enumerate().map(|(s, f)| share((0..LANES).map(|l| f.backing(l, when(s as u32), when(s as u32) + 600) > 0.5))).fold(1.0, f32::min);
     let sharp: Vec<f32> = every(&strong, &|f, l, w| (f.facing(l, w + 800) - f.facing(l, w - STRIDE)).to_degrees());
@@ -270,10 +285,14 @@ pub fn exam(a: &Anatomy, genes: &[f32], paper: u32) -> Exam {
         let before = f.mean_speed(l, w - 400, w);
         1.0 + (f.mean_speed(l, w + 50, w + 150) - before) / before.max(0.2)
     });
+    let veer = mean(&every(&back, &|f, l, w| (f.facing(l, w + 600) - f.facing(l, w - STRIDE)).to_degrees())).abs();
+    // Each kind of backing up counts the same, however long it lasts.
     let fires = [0, 1].map(|way| {
-        let films = || [&strong, &fades, &front].into_iter().flatten().map(|f| &f.known[way]);
-        let steps: f32 = films().map(|k| k.1).sum::<f32>().max(1.0);
-        std::array::from_fn::<f32, { KNOWN.len() }, _>(|c| films().map(|k| k.0[c]).sum::<f32>() / steps)
+        let kinds = [&strong, &fades, &front, &narrow].map(|films| {
+            let steps: f32 = films.iter().map(|f| f.known[way].1).sum::<f32>().max(1.0);
+            std::array::from_fn::<f32, { KNOWN.len() }, _>(|c| films.iter().map(|f| f.known[way].0[c]).sum::<f32>() / steps)
+        });
+        std::array::from_fn::<f32, { KNOWN.len() }, _>(|c| mean(&kinds.map(|k| k[c])))
     });
     // Share of the recorded difference between ahead and reverse, 1 for exact. Overshooting costs as much.
     let alike: [f32; KNOWN.len()] = std::array::from_fn(|c| {
@@ -293,13 +312,18 @@ pub fn exam(a: &Anatomy, genes: &[f32], paper: u32) -> Exam {
             mark("keep backing up while it lasts", share(worms(&held).map(|(f, l)| f.mean_speed(l, 1700, 2300) < -0.1)), 0.5, 1.0),
         ]),
         ("find salt", vec![
-            mark("find salt", reach(&salt), 0.5, 1.0),
-            mark("find salt on a grippy plate", reach(&grippy), 0.3, 1.0),
-            mark("find salt behind repellent", reach(&behind), 0.3, 1.0),
-            mark("stay at a narrow drop", share(worms(&narrow).map(|(f, l)| late(f, l) < 4.5)), 0.5, 1.0),
-            mark("how close it stays, mm", at(worms(&narrow).map(|(f, l)| late(f, l)).collect(), 0.5, 9.0), 1.6, 0.6),
+            mark("find salt", reach(&salt, 5.0), 0.5, 1.0),
+            mark("find salt behind repellent", reach(&behind, 5.0), 0.3, 1.0),
+            mark("the same, a narrow drop", reach(&hidden, 6.0), 0.0, 1.0),
+            mark("find salt 9 mm away", reach(&distant, 9.0), 0.3, 1.0),
+            mark("stay at salt on a grippy plate", stays(&grippy, 5.0), 0.3, 1.0),
+            mark("stay at salt on a salty plate", stays(&salty, 5.0), 0.3, 1.0),
+            mark("stay at a narrow drop", share(worms(&narrow).map(|(f, l)| late(f, l, 1.95) < 4.5)), 0.5, 1.0),
+            mark("how close it stays, mm", at(worms(&narrow).map(|(f, l)| late(f, l, 1.95)).collect(), 0.5, 9.0), 1.6, 0.6),
             mark("time backing up at salt, s", at(runs.iter().map(|r| (r.3 - r.2) as f32 * DT).collect(), 0.5, 9.0), 5.0, 1.8),
             mark("longest, s", at(runs.iter().map(|r| (r.3 - r.2) as f32 * DT).collect(), 0.995, 9.0), 9.0, 5.0),
+            // The longest of 689 filmed ones: 6.6.
+            mark("longest on the way there, s", at(retreat, 0.99, 20.0), 12.0, 6.6),
             mark("off the salt after it, deg", at(toward, 0.5, 180.0), 100.0, 45.0),
         ]),
         ("flee repellent", vec![
@@ -319,12 +343,13 @@ pub fn exam(a: &Anatomy, genes: &[f32], paper: u32) -> Exam {
         ]),
         ("front touch", vec![
             mark("back up when touched in front", backs(&front), 0.3, 1.0),
+            mark("the same, touched for 0.2 s", backs(&brief), 0.0, 1.0),
             mark("turn after that, deg", at(every(&front, &|f, l, w| turn(f, l, w, w + 600)), 0.5, 180.0), 120.0, 40.0),
         ]),
         ("tail touch", vec![
-            // Real ones: 1.3 on average (Liu et al. 2022). The same touches hardly stop a retreat: 77% still backed up when
-            // touched at both ends, 81% at the head alone.
-            mark("speed after a touch behind", at(quick, 0.5, 0.0), 1.0, 1.3),
+            // Real ones: up to 1.22 on average (Liu et al. 2022).
+            mark("speed after a touch behind", at(quick, 0.5, 0.0), 1.0, 1.2),
+            mark("curving after it, deg", veer, 40.0, 10.0),
         ]),
         ("neurons", vec![
             mark("ten kinds fire as recorded", mean(&alike), 0.0, 0.8),

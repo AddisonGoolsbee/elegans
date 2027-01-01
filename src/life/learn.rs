@@ -20,6 +20,7 @@ struct Shot {
     sin: [Lanes; LINKS],
     curvature: [Lanes; JOINTS],
     center: [Lanes; 2],
+    speed: Lanes,
     head: [Lanes; 2],
     used_to: [Lanes; 3],
     oxygen_was: Lanes,
@@ -43,6 +44,7 @@ impl Shot {
             sin: w.body.sin,
             curvature: w.body.curvature,
             center: w.body.center,
+            speed: w.body.speed,
             head: w.body.head,
             used_to: w.used_to,
             oxygen_was: w.oxygen_was,
@@ -190,18 +192,21 @@ fn rewind(b: &Brain, shots: &[Shot], set: &Setup, aim: &Aim, slopes: &mut Slopes
             })
         })
         .collect();
-    let mut fired = [[0.0f64; 2]; KNOWN.len()];
+    let mut fired = [[0.0f64; MOVES]; KNOWN.len()];
+    let mut moved = [0.0f32; MOVES];
     for k in span.clone() {
         for l in 0..LANES {
-            if let Some(way) = asks.way[(k - span.start) / WINDOW][l] {
+            if let Some(m) = doing(set, shots[k + 1].speed[l], l) {
+                moved[m] += 1.0;
                 for (sum, class) in fired.iter_mut().zip(&b.known) {
-                    sum[way as usize] += class.iter().map(|&i| release(shots[k + 1].level[i][l]) as f64).sum::<f64>() / class.len() as f64;
+                    sum[m] += class.iter().map(|&i| release(shots[k + 1].level[i][l]) as f64).sum::<f64>() / class.len() as f64;
                 }
             }
         }
     }
-    let on_cells = cells_off(&fired, asked).map(|c| c.1.map(|x| cells * x));
-    let on_goal = salt / (steps - late) as f32 / set.count(Task::Salt);
+    let share = shares(moved);
+    let on_cells = cells_off(&fired, share).map(|c| c.1.map(|x| cells * x));
+    let on_goal = salt / (steps - late) as f32 / set.seekers().count().max(1) as f32;
 
     let mut mind = Want::<LANES>::default();
     let mut body = body::Want { angle: [z; LINKS], center: [z; 2] };
@@ -282,7 +287,7 @@ fn rewind(b: &Brain, shots: &[Shot], set: &Setup, aim: &Aim, slopes: &mut Slopes
             }
         }
         if k >= late {
-            for l in set.lanes(Task::Salt) {
+            for l in set.seekers() {
                 let (dx, dy) = (d.salt[0].x[l] - now.center[0][l], d.salt[0].y[l] - now.center[1][l]);
                 let r = dx.hypot(dy).max(1e-3);
                 if r < 2.0 * set.start[l] {
@@ -297,17 +302,16 @@ fn rewind(b: &Brain, shots: &[Shot], set: &Setup, aim: &Aim, slopes: &mut Slopes
         if span.contains(&k) {
             for &i in &feelers {
                 for l in set.untouched() {
-                    let level = now.level[i][l];
-                    mind.level[i][l] -= quiet * release(level) / (1.0 + level.abs()).powi(2) / set.calls(&feelers, n);
+                    mind.level[i][l] -= quiet * unrest(now.level[i][l]).1 / set.calls(&feelers, n);
                 }
             }
         }
         if span.contains(&k) {
             for l in 0..LANES {
-                let Some(way) = asks.way[(k - span.start) / WINDOW][l] else { continue };
+                let Some(m) = doing(set, now.speed[l], l) else { continue };
                 for (on, class) in on_cells.iter().zip(&b.known) {
                     for &i in class {
-                        mind.level[i][l] += on[way as usize] * 0.5 / (1.0 + now.level[i][l].abs()).powi(2) / (class.len() as f32 * WINDOW as f32 * asked[way as usize]);
+                        mind.level[i][l] += on[m.min(1)] * share[m] * 0.5 / (1.0 + now.level[i][l].abs()).powi(2) / class.len() as f32;
                     }
                 }
             }

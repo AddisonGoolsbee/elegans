@@ -211,6 +211,13 @@ pub fn ablations(a: &Anatomy, genes: &[f32]) -> Vec<Ablation> {
         .collect()
 }
 
+/// Change in crawling speed with every touch neuron killed. Real worms crawl on as before (Chalfie et al. 1985).
+pub fn untouching(a: &Anatomy, genes: &[f32]) -> f32 {
+    let (b, agar) = (a.compile(genes), plate_of(false));
+    let [whole, numb] = [vec![], b.touch_cells()].map(|dead| gait(&b, &agar, &dead, 0.5, 30.0, 4).forward);
+    numb / whole - 1.0
+}
+
 pub fn report(a: &Anatomy, generation: usize, genes: &[f32]) -> Report {
     let b = a.compile(genes);
     let agar = plate_of(false);

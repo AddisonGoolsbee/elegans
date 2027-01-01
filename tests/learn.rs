@@ -1,7 +1,7 @@
 use worm::brain::Anatomy;
 use worm::evolve::Genome;
 use worm::life::learn::{Aim, study};
-use worm::life::{Score, TERMS, live, setup};
+use worm::life::{Score, TERMS, live_while, setup};
 use worm::rng::Mt;
 
 const SECONDS: f32 = 14.0;
@@ -24,6 +24,8 @@ fn slopes_match_small_changes() {
         let price: [f32; TERMS] = std::array::from_fn(|i| if i == term { 1.0 } else { 0.0 });
         let slopes = study(&a, &g, &set, SECONDS, &Aim { price, keep: 1.0 });
         let slope: Vec<f32> = slopes.iter().map(|s| s.iter().sum()).collect();
+        let mut done = vec![];
+        live_while(&a.compile(&g), &set, SECONDS, &mut done);
         let (mut off, mut size) = (0.0f32, 0.0f32);
         for seed in 0..12 {
             let mut r = Mt::new(seed);
@@ -34,7 +36,7 @@ fn slopes_match_small_changes() {
             let (mut measured, mut told) = (0.0, 0.0);
             for n in NUDGES {
                 let (up, down) = (moved(n), moved(-n));
-                let score = |g: &[f32]| live(&a.compile(g), &set, SECONDS).values()[term];
+                let score = |g: &[f32]| live_while(&a.compile(g), &set, SECONDS, &mut done.clone()).values()[term];
                 let share = 1.0 / (2.0 * n * NUDGES.len() as f32);
                 measured += share * (score(&up) - score(&down));
                 told += share * slope.iter().zip(up.iter().zip(&down)).map(|(s, (u, d))| s * (u - d)).sum::<f32>();

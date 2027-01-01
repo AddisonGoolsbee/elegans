@@ -155,6 +155,7 @@ fn main() {
                 let genes = Genome::read(&a, m).genes;
                 let (r, right, clear) = worm::lab::untaught(&worm::lab::recorded(&a, &genes));
                 println!("{}: other neurons match recordings {r:+.2}, {right} of {clear} the right way", m.display());
+                println!("  touch neurons killed: speed ahead {:+.0}% (real about 0%)", 100.0 * worm::lab::untouching(&a, &genes));
                 for x in worm::lab::ablations(&a, &genes) {
                     println!("  {} killed: speed ahead {:+.0}% (real {:+.0}%), back {:+.0}% (real {:+.0}%)", x.class, 100.0 * x.simulated[1], 100.0 * x.real[1], 100.0 * x.simulated[2], 100.0 * x.real[2]);
                 }
