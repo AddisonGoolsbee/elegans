@@ -61,7 +61,7 @@ fn drops_land_where_the_lesson_says() {
                 seen[0][l],
                 matches!(s.task(l), Task::Drop | Task::Tail | Task::Both)
             );
-            assert_eq!(seen[1][l], s.task(l) == Task::Tail);
+            assert_eq!(seen[1][l], s.task(l) == Task::Tail || s.soaked(l));
         }
     }
 }

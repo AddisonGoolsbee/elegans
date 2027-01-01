@@ -138,7 +138,7 @@ const STEADY: usize = 1200;
 /// Steps in one stride.
 const STRIDE: usize = 182;
 const SALT: f32 = 60.0;
-const KINDS: usize = 18;
+const KINDS: usize = 20;
 
 fn salted(x: f32, sigma: f32) -> Plate {
     let mut d = plate_of(false);
@@ -191,6 +191,17 @@ pub fn exam(a: &Anatomy, genes: &[f32], paper: u32) -> Exam {
             d.salt_base = [30.0 * (-rate * k.saturating_sub(when(s)).min(400) as f32 * DT).exp(); LANES];
         })
     };
+    // Repellent dropped on a crawling worm, as on the web page. A twin shows where it will be.
+    let soak = |d: Plate, turn, seed, at: usize, nose: bool| {
+        let twin = film(b, d.clone(), turn, seed, at + 1, &|_, _, _| {});
+        let p = if nose { twin.head[at] } else { twin.center[at] };
+        film(b, d, turn, seed, at + 1300, &move |k, d, _| {
+            if k == at {
+                let r = &mut d.repellent[0];
+                (r.x, r.y, r.peak, r.tight) = (p[0], p[1], [1.0; LANES], [1.0; LANES]);
+            }
+        })
+    };
     let jobs: Vec<(usize, u32)> = (0..KINDS).flat_map(|t| (0..4).map(move |s| (t, s))).collect();
     let mut films: Vec<(usize, Film)> = jobs
         .into_par_iter()
@@ -231,6 +242,8 @@ pub fn exam(a: &Anatomy, genes: &[f32], paper: u32) -> Exam {
                     film(b, d, fan(0.4), 130 + s, 24000, &|_, _, _| {})
                 }
                 17 => fade(s + 4, 0.01),
+                18 => soak(plate_of(false), ahead, 140 + s, when(s), false),
+                19 => soak(salted(5.0, 2.5), fan(0.1), 150 + s, 12000 + when(s), true),
                 _ => {
                     let mut d = salted(5.0, 2.5);
                     d.drag.iter_mut().flatten().for_each(|x| *x *= 4.0);
@@ -243,7 +256,7 @@ pub fn exam(a: &Anatomy, genes: &[f32], paper: u32) -> Exam {
     films.sort_by_key(|f| f.0);
     let mut sets: Vec<Vec<Film>> = (0..KINDS).map(|_| vec![]).collect();
     films.into_iter().for_each(|(t, f)| sets[t].push(f));
-    let [plain, salt, behind, narrow, edge, weak, strong, held, fades, front, back, long, grippy, brief, distant, hidden, salty, slow] = sets.try_into().ok().unwrap();
+    let [plain, salt, behind, narrow, edge, weak, strong, held, fades, front, back, long, grippy, brief, distant, hidden, salty, slow, soaked, late_soaked] = sets.try_into().ok().unwrap();
     // Windows of steady crawling, and of backing up from repellent that stays.
     let gait = |f: &[Film], way: usize, windows: usize| {
         let seen: Vec<&Fit> = f.iter().flat_map(|f| f.fits[way][..windows].as_flattened()).collect();
@@ -332,6 +345,9 @@ pub fn exam(a: &Anatomy, genes: &[f32], paper: u32) -> Exam {
             mark("back up from a weak drop", backs(&weak), 0.2, 1.0),
             mark("back up from a strong drop", backs(&strong), 0.6, 1.0),
             mark("the same, worst point of the stride", worst, 0.4, 1.0),
+            mark("back up when it lands on the whole worm", mean(&every(&soaked, &|f, l, w| (f.backing(l, w, w + 400) > 0.5) as u8 as f32)), 0.2, 1.0),
+            mark("turn after that, deg ", at(every(&soaked, &|f, l, w| turn(f, l, w, w + 1000)), 0.5, 0.0), 20.0, 90.0),
+            mark("the same after 2 minutes, near salt", mean(&every(&late_soaked, &|f, l, w| (f.backing(l, 12000 + w, 12400 + w) > 0.5) as u8 as f32)), 0.5, 1.0),
             mark("turn after it, deg", at(every(&strong, &|f, l, w| turn(f, l, w, w + 800)), 0.5, 0.0), 30.0, 120.0),
             mark("turn over 45 deg after 5 s of it", mean(&every(&long, &|f, l, w| (turn(f, l, w, w + 1300) > 45.0) as u8 as f32)), 0.4, 1.0),
             // Standard deviation of filmed ones: 42 to 69.

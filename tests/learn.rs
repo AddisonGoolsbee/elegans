@@ -15,7 +15,7 @@ fn slopes_match_small_changes() {
     // Changes past a limit do nothing, so start just inside.
     g.iter_mut().zip(a.limits()).for_each(|(g, [lo, hi])| *g = g.max(lo + 0.05).min(hi - 0.05));
     // An even and an odd batch, which have different tasks. Each asks for everything within 14 s.
-    for (dishes, name) in [6, 1]
+    for (dishes, name) in [6, 7]
         .into_iter()
         .flat_map(|d| ["shape", "straight", "salt", "back", "joints", "turn", "heed", "quiet", "cells"].map(|n| (d, n)))
     {
