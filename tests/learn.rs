@@ -14,10 +14,12 @@ fn slopes_match_small_changes() {
     let mut g = Genome::read(&a, "tests/brain.json".as_ref()).genes;
     // Changes past a limit do nothing, so start just inside.
     g.iter_mut().zip(a.limits()).for_each(|(g, [lo, hi])| *g = g.max(lo + 0.05).min(hi - 0.05));
-    // An even and an odd batch, which have different tasks. Each asks for everything within 14 s.
-    for (dishes, name) in [6, 7]
+    // An even and an odd batch, which have different tasks. Each asks for everything within 14 s
+    // but touches on the tail, which a third one has.
+    for (dishes, name) in [6, 15]
         .into_iter()
         .flat_map(|d| ["shape", "straight", "salt", "back", "joints", "turn", "heed", "quiet", "cells"].map(|n| (d, n)))
+        .chain([(11, "heed")])
     {
         let set = setup(dishes);
         let term = Score::names().iter().position(|n| *n == name).unwrap();
@@ -45,7 +47,7 @@ fn slopes_match_small_changes() {
             size += measured * measured;
         }
         if size == 0.0 {
-            assert!(dishes == 6 && name == "heed", "nothing asks for {name} in dishes {dishes}");
+            assert!(dishes != 11 && name == "heed", "nothing asks for {name} in dishes {dishes}");
             continue;
         }
         let miss = (off / size).sqrt();

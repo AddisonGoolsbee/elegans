@@ -332,10 +332,10 @@ impl Setup {
         self.soaked[l]
     }
 
-    /// What the worm should be doing in a window: crawl, back up, or either while it changes over.
     /// Whether it should back up only briefly, with the turn right after.
     fn darts(&self, l: usize) -> bool {
-        matches!(self.task(l), Task::Fade | Task::Front) || self.soaked[l]
+        let brief = matches!(self.lesson, Lesson::Fore | Lesson::All) && self.drop[l].1 != usize::MAX;
+        matches!(self.task(l), Task::Fade | Task::Front) || self.soaked[l] || brief && matches!(self.task(l), Task::Drop | Task::Both)
     }
 
     /// How far the turn after backing up falls short of leaving what it met behind, as a share of a sharp turn,
@@ -351,6 +351,7 @@ impl Setup {
         (off, 2.0 * off / SHARP)
     }
 
+    /// What the worm should be doing in a window: crawl, back up, or either while it changes over.
     fn cue(&self, l: usize, window: usize) -> Option<Way> {
         let first = self.drop[l].2;
         if !self.task(l).flees() && self.task(l) != Task::Rear || window < first {
@@ -368,13 +369,10 @@ impl Setup {
         }
         if self.darts(l) || self.task(l) == Task::Rear {
             // Backing up and turning share one window, because real reversals mostly last a second or three.
-            return if (window - first) % self.every() == 0 { None } else { Some(Way::Ahead) };
+            // Backing up that starts late in one window ends in the next.
+            return if (window - first) % self.every() <= (self.lead[l] > 0) as usize { None } else { Some(Way::Ahead) };
         }
         match (window - first) % self.every() {
-            // Backing up starts partway through.
-            0 if self.lead[l] > 0 => None,
-            1 if self.lead[l] > 0 => Some(Way::Back),
-            2 if self.lead[l] > 0 => None,
             w if w < self.lesson.backs() => Some(Way::Back),
             // The touch comes just before this window. A worm that ignored it would back up for all of it.
             w if w == self.lesson.backs() => None,
