@@ -154,6 +154,8 @@ $("brain").addEventListener("pointerleave", () => (hover = -1));
 addEventListener("keydown", (e) => { if (e.key === "Escape") choose(-1); });
 
 // Zoom and full screen
+$("closer").onclick = () => view.zoom(1 / 1.6);
+$("farther").onclick = () => view.zoom(1.6);
 $("dish").addEventListener("wheel", (e) => { e.preventDefault(); dish.zoomed(Math.exp(Math.max(-60, Math.min(60, e.deltaY)) * 0.006)); }, { passive: false });
 $("in").onclick = () => dish.zoomed(1 / 1.6);
 $("out").onclick = () => dish.zoomed(1.6);

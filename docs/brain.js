@@ -131,7 +131,7 @@ export function brainView(T, canvas, labels, neurons, kindOf, shape, wires) {
   const N = neurons.length;
   const gl = new T.WebGLRenderer({ canvas, antialias: true });
   const scene = new T.Scene(), camera = new T.PerspectiveCamera(32, 1, 0.5, 1000), controls = new T.OrbitControls(camera, canvas);
-  Object.assign(controls, { enablePan: false, enableDamping: true, dampingFactor: 0.12, minDistance: 12, maxDistance: 330, rotateSpeed: 0.7 });
+  Object.assign(controls, { enablePan: false, enableDamping: true, dampingFactor: 0.12, minDistance: 6, rotateSpeed: 0.7 });
 
   const texture = (w, h) => new T.DataTexture(new Float32Array(4 * w * h), w, h, T.RGBAFormat, T.FloatType);
   const spine = texture(SPINE, 1), state = texture(N, 1), pull = texture(24, 2);
@@ -198,29 +198,40 @@ export function brainView(T, canvas, labels, neurons, kindOf, shape, wires) {
   add(tube(0.004, 0.142, 60, (s) => 0.0042 + 0.0095 * bump(s, 0.078, 0.014) + 0.012 * bump(s, 0.13, 0.011)), material(SKIN, SKIN_PIXEL, { uniforms: { color: { value: new T.Vector3(...COLORS[3]) }, glow: beat } }), 3);
   add(tube(0.145, 0.95, 90, (s) => 0.017 * girth(s)), material(SKIN, SKIN_PIXEL, { uniforms: { color: { value: new T.Vector3(0.45, 0.42, 0.3) }, glow: { value: 0.5 } } }), 3);
 
-  const VIEWS = { head: { eye: [16, 22, 27], look: [0.5, 0, 1], morph: 0, anchor: 0 }, body: { eye: [14, 100, 88], look: [0, 0, 0], morph: 0, anchor: 1 }, layers: { eye: [-78, 42, 112], look: [-1, -4, 0], morph: 1, anchor: 1 } };
-  let view = VIEWS.layers, anchor = 0, move = 1, from = null, heading = null, w = 1, h = 1, narrow = 1;
+  const VIEWS = { worm: { eye: [14, 100, 88], look: [0, 0, 0], morph: 0 }, layers: { eye: [-78, 42, 112], look: [-1, -4, 0], morph: 1 } };
+  const HEAD = 0.12;
+  let view = VIEWS.layers, focus = HEAD, aim = HEAD, far = 0, left = 0, move = 1, from = null, heading = null, w = 1, h = 1, narrow = 1;
   const eye = (v) => new T.Vector3(...v.eye).multiplyScalar(narrow);
-  const spanOf = (v) => (v === VIEWS.head ? 0.75 : 1.35);
   function fit() {
     w = canvas.clientWidth; h = canvas.clientHeight;
     gl.setPixelRatio(Math.min(devicePixelRatio || 1, 2)); gl.setSize(w, h, false);
     uniforms.res.value.set(w, h);
     camera.aspect = w / h; camera.updateProjectionMatrix();
-    narrow = Math.max(1, spanOf(view) / camera.aspect);
+    narrow = Math.max(1, 1.35 / camera.aspect); controls.maxDistance = 160 * narrow;
   }
   function show(name, now) {
-    view = VIEWS[name]; fit(); move = now ? 1 : 0;
-    from = { eye: camera.position.clone(), look: controls.target.clone(), morph: uniforms.morph.value, anchor };
-    if (now) { camera.position.copy(eye(view)); controls.target.set(...view.look); uniforms.morph.value = view.morph; anchor = view.anchor; }
+    view = VIEWS[name]; fit(); move = now ? 1 : 0; focus = aim = HEAD; left = 0;
+    from = { eye: camera.position.clone(), look: controls.target.clone(), morph: uniforms.morph.value };
+    if (now) { camera.position.copy(eye(view)); controls.target.set(...view.look); uniforms.morph.value = view.morph; }
   }
-  controls.addEventListener("start", () => { if (move < 1) { move = 1; uniforms.morph.value = view.morph; anchor = view.anchor; } });
+  const settle = () => { if (move < 1) { move = 1; uniforms.morph.value = view.morph; } };
+  controls.addEventListener("start", settle);
+  function zoom(by) { settle(); left += Math.log(by); }
+  // Zooming in heads for the part of the worm under the pointer.
+  function aimAt(x, y) {
+    let near = Infinity;
+    for (let n = 0; n < SPINE; n += 2) { const [a, b] = project(point.set(sp[4 * n], 0, -sp[4 * n + 1])), d = Math.hypot(a - x, b - y); if (d < near) { near = d; aim = n / (SPINE - 1); } }
+  }
+  const inside = (e) => { const r = canvas.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+  canvas.addEventListener("wheel", (e) => { e.preventDefault(); e.stopImmediatePropagation(); aimAt(...inside(e)); zoom(Math.exp(Math.max(-60, Math.min(60, e.deltaY)) * 0.006)); }, { capture: true, passive: false });
+  canvas.addEventListener("touchstart", ({ touches: [a, b] }) => { if (b) aimAt(...inside({ clientX: (a.clientX + b.clientX) / 2, clientY: (a.clientY + b.clientY) / 2 })); });
   new ResizeObserver(fit).observe(canvas);
   fit(); show("layers", true);
 
   const sp = spine.image.data, slow = new Float32Array(N), places = soma.map(() => new T.Vector3()), point = new T.Vector3();
   function pose(body, dt) {
     const at = (i, k) => body[2 * Math.max(0, Math.min(LINKS, i)) + k];
+    const wide = Math.max(0.1, (far / narrow / 90) ** 3);
     let cx = 0, cy = 0, hx = 0, hy = 0, total = 0;
     for (let n = 0; n < SPINE; n++) {
       const f = (n / (SPINE - 1)) * LINKS, i = Math.min(LINKS - 1, Math.floor(f)), t = f - i, v = [0, 0, 0, 0];
@@ -229,7 +240,7 @@ export function brainView(T, canvas, labels, neurons, kindOf, shape, wires) {
         v[k] = b + 0.5 * t * (c - a + t * (2 * a - 5 * b + 4 * c - d + t * (3 * (b - c) + d - a)));
         v[k + 2] = -0.5 * (c - a + 2 * t * (2 * a - 5 * b + 4 * c - d) + 3 * t * t * (3 * (b - c) + d - a));
       }
-      const s = n / (SPINE - 1), r = Math.hypot(v[2], v[3]), weight = mix(s < 0.25 ? 1 : 0, 1, anchor);
+      const s = n / (SPINE - 1), r = Math.hypot(v[2], v[3]), weight = Math.exp(-(((s - focus) / wide) ** 2));
       cx += v[0] * weight; cy += v[1] * weight; hx += (v[2] / r) * weight; hy += (v[3] / r) * weight; total += weight;
       sp.set([v[0], v[1], v[2] / r, v[3] / r], 4 * n);
     }
@@ -247,7 +258,7 @@ export function brainView(T, canvas, labels, neurons, kindOf, shape, wires) {
     const [s, back, left] = soma[i], n = 4 * Math.round(s * (SPINE - 1)), m = uniforms.morph.value, q = spot[i];
     return places[i].set(mix(sp[n] - back * sp[n + 3], q[0], m), mix(-left, q[1], m), mix(-(sp[n + 1] + back * sp[n + 2]), q[2], m));
   }
-  const project = (v) => { point.copy(v).project(camera); return [(point.x + 1) * w / 2, (1 - point.y) * h / 2, point.z]; };
+  function project(v) { point.copy(v).project(camera); return [(point.x + 1) * w / 2, (1 - point.y) * h / 2, point.z]; }
 
   const tags = [];
   function tag(list) {
@@ -271,7 +282,7 @@ export function brainView(T, canvas, labels, neurons, kindOf, shape, wires) {
   }
 
   return {
-    show,
+    show, zoom,
     pick(x, y, near) {
       let best = -1;
       for (let i = 0; i < N; i++) { const [a, b, z] = project(places[i]), d = Math.hypot(a - x, b - y); if (z < 1 && d < near) { near = d; best = i; } }
@@ -282,8 +293,13 @@ export function brainView(T, canvas, labels, neurons, kindOf, shape, wires) {
         move = Math.min(1, move + dt / 1.1);
         const e = move < 0.5 ? 4 * move ** 3 : 1 - (2 - 2 * move) ** 3 / 2;
         camera.position.lerpVectors(from.eye, eye(view), e); controls.target.lerpVectors(from.look, point.set(...view.look), e);
-        uniforms.morph.value = mix(from.morph, view.morph, e); anchor = mix(from.anchor, view.anchor, e);
+        uniforms.morph.value = mix(from.morph, view.morph, e);
       }
+      const step = left * Math.min(1, dt * 14), at = camera.position.distanceTo(controls.target);
+      left -= step;
+      camera.position.sub(controls.target).multiplyScalar(Math.exp(step)).add(controls.target);
+      if (move === 1 && at < far) focus += (aim - focus) * Math.min(1, 2 * (1 - at / far));
+      far = at;
       pose(body, dt);
       const st = state.image.data;
       for (let i = 0; i < N; i++) {
