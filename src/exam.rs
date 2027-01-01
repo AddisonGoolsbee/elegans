@@ -359,6 +359,8 @@ pub fn exam(a: &Anatomy, genes: &[f32], paper: u32) -> Exam {
             mark("how close it stays, mm", at(worms(&narrow).map(|(f, l)| late(f, l, 1.95)).collect(), 0.5, 9.0), 1.6, 0.6),
             mark("back off from salt that just landed", mean(&every(&landed, &|f, l, w| (f.backing(l, w, w + 500) > 0.3) as u8 as f32)), 0.5, 0.02),
             mark("time backing up at salt, s", at(runs.iter().map(|r| (r.3 - r.2) as f32 * DT).collect(), 0.5, 9.0), 5.0, 1.8),
+            // Real ones back up about 4 times a minute on a bare plate.
+            mark("times a minute it backs up there", runs.iter().filter(|r| r.2 >= 12000).count() as f32 / (2 * 4 * LANES) as f32, 16.0, 6.0),
             mark("longest, s", at(runs.iter().map(|r| (r.3 - r.2) as f32 * DT).collect(), 0.995, 9.0), 9.0, 5.0),
             // The longest of 689 filmed ones: 6.6.
             mark("longest on the way there, s", at(retreat, 0.99, 20.0), 12.0, 6.6),

@@ -608,14 +608,15 @@ impl Asks {
         // without an end it would go on backing up. Of 689 filmed reversals the longest took 6.6 s.
         let leaving = |l: usize, i: usize| i > 0 && self.far[i][l] - self.far[i - 1][l] > LEAVING;
         let free = |l: usize| set.task(l).seeks() && leaving(l, i) && self.way[i - 1][l] == Some(Way::Ahead);
-        let back = |l: usize| set.task(l) == Task::Salt && free(l) && set.salt_at(l, self.far[i][l]) < (1.0 - LOST) * set.salt_at(l, self.far[i - 1][l]);
+        let lost = |l: usize| set.salt_at(l, self.far[i][l]) < (1.0 - LOST) * set.salt_at(l, self.far[i - 1][l]);
+        let back = |l: usize| set.task(l) == Task::Salt && free(l) && lost(l);
         let cue: [_; LANES] = std::array::from_fn(|l| set.cue(l, i));
         let back: [_; LANES] = std::array::from_fn(back);
         self.sharp.push(std::array::from_fn(|l| back[l] || cue[l].is_none() && (set.soaked[l] || !matches!(set.task(l), Task::Tail | Task::Rear)) && !(set.lead[l] > 0 && (i - set.drop[l].2) % set.gap[l] == 0)));
         self.heed.push(std::array::from_fn(|l| {
             set.task(l) == Task::Rear && cue[l].is_none()
         }));
-        let way = std::array::from_fn(|l| if cue[l] == Some(Way::Ahead) && free(l) { None } else { cue[l] });
+        let way = std::array::from_fn(|l| if cue[l] == Some(Way::Ahead) && (back[l] || set.task(l) == Task::Both && free(l)) { None } else { cue[l] });
         self.way.push(way);
     }
 
