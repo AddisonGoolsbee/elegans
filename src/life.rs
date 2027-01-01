@@ -1,7 +1,7 @@
 //! A life in 16 dishes: what a genome is scored on. For now crawling, finding salt and getting
 //! away from repellent. Each other skill comes back once the ones before it hold up.
 use crate::body::{AGAR, JOINTS, LINKS, WATER};
-use crate::brain::{Brain, DT};
+use crate::brain::{Brain, DT, Mind, NEURONS, POOLS};
 use crate::dish::{Dish, PLATE};
 use crate::lanes::{F, release};
 use crate::rng::Mt;
@@ -179,7 +179,32 @@ impl Score {
     }
 }
 
+/// What lingers in a brain from minutes before: tired neurons and slow chemicals. Worms that always start
+/// without it stop backing up after a few drops.
+#[derive(Clone)]
+pub struct Worn {
+    tired: Box<[Lanes; NEURONS]>,
+    chemical: [Lanes; POOLS.next_power_of_two()],
+}
+
+impl Worn {
+    pub fn of(m: &Mind<LANES>) -> Self {
+        Self { tired: m.tired.clone(), chemical: m.chemical }
+    }
+
+    /// The same for the next worms: each pair gets what one worm had, or starts rested.
+    pub fn pass(&self, from: [Option<usize>; PAIR]) -> Self {
+        let rested = Self::of(&Mind::default());
+        let row = |was: &Lanes, rest: &Lanes| std::array::from_fn(|l| from[l % PAIR].map_or(rest[l], |w| was[w]));
+        let mut out = rested.clone();
+        out.tired.iter_mut().zip(&*self.tired).zip(&*rested.tired).for_each(|((o, w), r)| *o = row(w, r));
+        out.chemical.iter_mut().zip(&self.chemical).zip(&rested.chemical).for_each(|((o, w), r)| *o = row(w, r));
+        out
+    }
+}
+
 pub struct Setup {
+    pub worn: Option<Worn>,
     pub dish: Dish<LANES, 1>,
     pub heading: Lanes,
     pub start: Lanes,
@@ -305,7 +330,7 @@ pub fn lesson(seed: u32, lesson: Lesson) -> Setup {
             }
         }
     }
-    Setup { dish, heading, start, lesson, drop, lead, rise, tail, gap, stays, soaks, soaked, fade, seed }
+    Setup { worn: None, dish, heading, start, lesson, drop, lead, rise, tail, gap, stays, soaks, soaked, fade, seed }
 }
 
 /// Windows of crawling on after a drop, the first of them to change over.
@@ -323,12 +348,20 @@ const LEAVING: f32 = 0.3;
 const LOST: f32 = 0.05;
 
 /// Repellent left on a worm some seconds after a drop like the page's fell on it: it backs up, then crawls out.
-fn puddle(since: f32) -> f32 {
+pub(crate) fn puddle(since: f32) -> f32 {
     let out = 0.23 * (since - 2.5).max(0.0);
     (-out * out / 0.98).exp()
 }
 
 impl Setup {
+    fn hatch(&self) -> Worm<LANES> {
+        let mut w = Worm::new([0.0; LANES], [0.0; LANES], self.heading, &self.dish, self.seed);
+        if let Some(worn) = &self.worn {
+            (w.mind.tired, w.mind.chemical) = (worn.tired.clone(), worn.chemical);
+        }
+        w
+    }
+
     pub fn task(&self, l: usize) -> Task {
         self.lesson.tasks(self.seed)[l % PAIR]
     }
@@ -825,7 +858,7 @@ pub type Done = Vec<[Option<usize>; LANES]>;
 pub fn live_while(b: &Brain, set: &Setup, seconds: f32, done: &mut Done) -> Score {
     let given = !done.is_empty();
     let mut d = set.dish.clone();
-    let mut w = Worm::new([0.0; LANES], [0.0; LANES], set.heading, &d, set.seed);
+    let mut w = set.hatch();
     let steps = (seconds / DT) as usize;
     let span = scored(steps);
     let n = span.len() as f32;

@@ -80,11 +80,11 @@ pub struct Aim {
     pub keep: f32,
 }
 
-/// Slope of the priced score along each gene, for each worm.
-pub fn study(a: &Anatomy, genes: &[f32], set: &Setup, seconds: f32, aim: &Aim) -> Vec<Lanes> {
+/// Slope of the priced score along each gene, for each worm, and how worn they end up.
+pub fn study(a: &Anatomy, genes: &[f32], set: &Setup, seconds: f32, aim: &Aim) -> (Vec<Lanes>, Worn) {
     let b = &a.compile(genes);
     let mut d = set.dish.clone();
-    let mut w = Worm::new([0.0; LANES], [0.0; LANES], set.heading, &d, set.seed);
+    let mut w = set.hatch();
     let steps = (seconds / DT) as usize;
     let mut shots = Vec::with_capacity(steps + 1);
     shots.push(Shot::of(&w));
@@ -99,7 +99,7 @@ pub fn study(a: &Anatomy, genes: &[f32], set: &Setup, seconds: f32, aim: &Aim) -
     assert!(far < d.wall - 1.0, "slopes know nothing of the wall");
     let mut slopes = Slopes::new(b);
     rewind(b, &shots, set, aim, &mut slopes);
-    a.gene_slopes(genes, b, &slopes)
+    (a.gene_slopes(genes, b, &slopes), Worn::of(&w.mind))
 }
 
 /// What the loss wants of the parts of a worm outside brain and body.

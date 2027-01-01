@@ -3,7 +3,7 @@
 use crate::exam::exam;
 use crate::brain::Anatomy;
 use crate::life::learn::{Aim, prices, study};
-use crate::life::{Lesson, PAIR, Score, lesson, TERMS, live, setup};
+use crate::life::{Lesson, PAIR, Score, TERMS, Worn, lesson, live, setup};
 use crate::rng::Mt;
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -105,6 +105,9 @@ const NEAR: f32 = 0.15;
 const WORTH: f32 = 3.0;
 /// The brain kept is a running average of the ones training steps through, which rides out its jumps.
 const BLEND: f32 = 0.02;
+
+/// Share of worms that start a life rested. The others carry on from one before, about 3 lives back on average.
+const RESTED: f64 = 0.25;
 
 struct Climb {
     mean: Vec<f32>,
@@ -239,6 +242,7 @@ pub fn learn(a: &Anatomy, mut from: Genome, plan: &Course, out: &Path) -> Genome
     println!("starts at grade {:.1}, total {:.2}", best, peak.0);
     let mut fresh = 0;
     let mut at = from.genes.clone();
+    let mut worn: Vec<Option<Worn>> = vec![None; plan.dishes + extra];
     for g in 1..=plan.gens {
         if plan.cells > 0.0 && g % 20 == 1 {
             let now = score(a, &at, plan.lesson, plan.seconds);
@@ -249,12 +253,20 @@ pub fn learn(a: &Anatomy, mut from: Genome, plan: &Course, out: &Path) -> Genome
         let seeds: Vec<u32> = (0..plan.dishes + extra).map(|_| rng.next_u32()).collect();
         let slopes: Vec<Vec<f32>> = seeds
             .par_iter()
+            .zip(&mut worn)
             .enumerate()
-            .map(|(i, &s)| {
+            .map(|(i, (&s, worn))| {
                 // Batches come in twos that are shifted opposite ways.
                 let (mut r, way) = (Mt::new(seeds[i - i % 2]), if i % 2 == 0 { plan.shake } else { -plan.shake });
                 let shaken: Vec<f32> = at.iter().zip(&a.scale).map(|(x, c)| x + way * c * r.normal() as f32).collect();
-                let each = study(a, &shaken, &lesson(s, plan.lesson), plan.seconds, if i < plan.dishes { &aim } else { &on_cells });
+                // Most worms take over from one that has lived already, in another kind of dish.
+                let mut set = lesson(s, plan.lesson);
+                set.worn = worn.take().map(|w| {
+                    let by = r.next_u32() as usize;
+                    w.pass(std::array::from_fn(|l| (r.uniform() > RESTED).then_some((l + by) % PAIR)))
+                });
+                let (each, tired) = study(a, &shaken, &set, plan.seconds, if i < plan.dishes { &aim } else { &on_cells });
+                *worn = Some(tired);
                 // Averaged over a dish and its mirror image, a bias to one side gains nothing.
                 let both: Vec<[f32; PAIR]> = (0..n)
                     .map(|i| std::array::from_fn(|l| a.scale[i] * (each[i][l] + each[i][l + PAIR])))

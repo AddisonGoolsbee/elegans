@@ -43,7 +43,7 @@ fn miss(a: &Anatomy, g: &[f32], batch: u32, name: &str) -> f32 {
     let set = setup(batch);
     let term = Score::names().iter().position(|n| *n == name).unwrap();
     let price: [f32; TERMS] = std::array::from_fn(|i| if i == term { 1.0 } else { 0.0 });
-    let slopes = study(a, g, &set, SECONDS, &Aim { price, keep: 1.0 });
+    let slopes = study(a, g, &set, SECONDS, &Aim { price, keep: 1.0 }).0;
     let slope: Vec<f32> = slopes.iter().map(|s| s.iter().sum()).collect();
     let mut done = vec![];
     live_while(&a.compile(g), &set, SECONDS, &mut done);
