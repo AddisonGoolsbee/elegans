@@ -273,7 +273,7 @@ pub fn lesson(seed: u32, lesson: Lesson) -> Setup {
         let (poke, early, twin) = (u(20f32.ln(), 450f32.ln()).exp() as usize, u(90.0, 130.0) as usize, u(0.0, 1.0) < 0.25);
         let weak = u(0.03f32.ln(), 0.0).exp();
         let soon = u(2.0, 5.0) as usize;
-        let (puddle, ends, stay) = (u(0.0, 1.0) < 0.6, u(0.0, 1.0) < 0.75, u(1.0, 3.0) as usize);
+        let (puddle, ends, stay) = (u(0.0, 1.0) < 0.8, u(0.0, 1.0) < 0.75, u(1.0, 3.0) as usize);
         let (home, near) = (u(0.0, 1.0) < 0.5, u(0.2, 1.5));
         let (wet, soak, behind) = (u(0.0, 1.0) < 0.5, u(100.0, 1100.0) as usize, u(0.5, 1.2));
         let (lands, more) = (u(0.0, 1.0) < 0.7, u(1.2f32.ln(), 8f32.ln()).exp());
@@ -284,7 +284,7 @@ pub fn lesson(seed: u32, lesson: Lesson) -> Setup {
             Lesson::Fore | Lesson::All => (weak, drops.1, drops.2),
         };
         let task = lesson.tasks(seed)[l];
-        let whole = matches!(lesson, Lesson::Fore | Lesson::All) && (task == Task::Tail && l == 6 && wet || task == Task::Both && wet);
+        let whole = matches!(lesson, Lesson::Fore | Lesson::All) && (task == Task::Tail && l == 6 || task == Task::Both && wet);
         for (l, side) in [(l, side), (l + PAIR, -side)] {
             dish.drag[0][l] *= grip;
             dish.drag[1][l] *= slip;
