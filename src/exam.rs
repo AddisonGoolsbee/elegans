@@ -5,6 +5,7 @@ use crate::brain::{Anatomy, Brain, DT};
 use crate::dish::{Blob, Dish, SOAK};
 use crate::life::{Fit, KNOWN, LANES, WINDOW, Way, likeness, plate_of};
 use crate::worm::Worm;
+use crate::rng::Mt;
 use rayon::prelude::*;
 
 type Row = [f32; LANES];
@@ -102,42 +103,50 @@ fn film(b: &Brain, mut d: Plate, turn: Row, seed: u32, steps: usize, act: &dyn F
 
 /// How 16 worms take drop after drop of repellent, soaking in and piling up as on the page.
 struct Shower {
-    /// Whether each backed up within 6 s of each drop after the first.
-    backed: [Row; ROW.0 - 1],
-    /// Share of the time its nose was in repellent.
-    within: Row,
-    /// How far it got from where the first one fell, mm.
+    /// Share of the drops after the first that each backed up from before the next, or within 6 s.
+    backed: Row,
+    /// Repellent at its nose summed over time, per minute.
+    dose: Row,
+    /// Longest time its nose stayed in, s.
+    longest: Row,
+    /// How far it ended up from where the first one fell, mm.
     away: Row,
 }
 
-fn shower(b: &Brain, seed: u32, nose: bool) -> Shower {
-    let mut d = Dish::<LANES, { ROW.0 }>::blank();
+/// `gaps` has the steps from each drop to the next, `nose` whether a worm gets that drop 1.2 mm ahead or on its body.
+fn shower<const P: usize>(b: &Brain, seed: u32, gaps: [usize; P], nose: impl Fn(usize, usize) -> bool) -> Shower {
+    let mut d = Dish::<LANES, P>::blank();
     let mut w = Worm::new([0.0; LANES], [0.0; LANES], [0.0; LANES], &d, 5000 + seed);
     (0..1500 + 45 * (seed as usize % 4)).for_each(|_| w.step(b, &d));
     let from = w.body.center;
-    let mut out = Shower { backed: [[0.0; LANES]; ROW.0 - 1], within: [0.0; LANES], away: [0.0; LANES] };
-    for i in 0..ROW.0 {
+    let zero = [0.0; LANES];
+    let mut out = Shower { backed: zero, dose: zero, longest: zero, away: zero };
+    let (time, mut age, mut inside) = (gaps.iter().sum::<usize>() as f32, [0usize; P], zero);
+    for i in 0..P {
         let (head, mid) = (w.body.head, w.body.center);
         for l in 0..LANES {
             let (x, y) = (head[0][l] - mid[0][l], head[1][l] - mid[1][l]);
-            let on = if nose { 1.2 / x.hypot(y) } else { -1.0 };
+            let on = if nose(i, l) { 1.2 / x.hypot(y) } else { -1.0 };
             (d.repellent[i].x[l], d.repellent[i].y[l]) = (head[0][l] + on * x, head[1][l] + on * y);
         }
         let mut back = [0; LANES];
-        for k in 0..ROW.1 {
-            for (j, r) in d.repellent.iter_mut().enumerate().take(i + 1) {
-                let wide = 0.49 + 2.0 * SOAK * ((i - j) * ROW.1 + k) as f32 * DT;
+        for k in 0..gaps[i] {
+            for (r, age) in d.repellent.iter_mut().zip(&mut age).take(i + 1) {
+                let wide = 0.49 + 2.0 * SOAK * *age as f32 * DT;
                 (r.peak, r.tight) = ([0.49 / wide; LANES], [0.5 / wide; LANES]);
+                *age += 1;
             }
             w.step(b, &d);
             let met = d.repellent_at(&w.body.head[0], &w.body.head[1]);
             for l in 0..LANES {
                 back[l] += (k < 600 && w.body.speed[l] < -0.05) as u32;
-                out.within[l] += (met[l] > 0.2) as u8 as f32 / (ROW.0 * ROW.1) as f32;
+                out.dose[l] += met[l] * 60.0 / time;
+                inside[l] = if met[l] > 0.2 { inside[l] + DT } else { 0.0 };
+                out.longest[l] = out.longest[l].max(inside[l]);
             }
         }
         if i > 0 {
-            out.backed[i - 1] = back.map(|n| (n > 50) as u8 as f32);
+            (0..LANES).for_each(|l| out.backed[l] += (back[l] > 50) as u8 as f32 / (P - 1) as f32);
         }
     }
     out.away = std::array::from_fn(|l| (w.body.center[0][l] - from[0][l]).hypot(w.body.center[1][l] - from[1][l]));
@@ -188,8 +197,6 @@ const STEADY: usize = 1200;
 const STRIDE: usize = 182;
 const SALT: f32 = 60.0;
 const KINDS: usize = 23;
-/// Drops in a row, and steps from one to the next.
-const ROW: (usize, usize) = (6, 1000);
 
 fn salted(x: f32, sigma: f32) -> Plate {
     let mut d = plate_of(false);
@@ -263,7 +270,18 @@ pub fn exam(a: &Anatomy, genes: &[f32], paper: u32) -> Exam {
             if k == at + 1200 { put(&mut d.repellent[0], two) }
         })
     };
-    let showers: Vec<Shower> = (0..8).into_par_iter().map(|s| shower(b, 1000 * paper + 190 + s, s < 4)).collect();
+    let showers: Vec<Shower> = (0..8).into_par_iter().map(|s| shower(b, 1000 * paper + 190 + s, [1000; 6], |_, _| s < 4)).collect();
+    // As someone clicking about would: some on it, some ahead.
+    let ahead_of = |s: u32| -> [u32; 12] { let mut r = Mt::new(1000 * paper + 210 + s); std::array::from_fn(|_| r.next_u32()) };
+    let fast: Vec<Shower> = (0..8).into_par_iter().map(|s| {
+        let at = ahead_of(s);
+        // 3 to 8 s apart.
+        shower(b, 1000 * paper + 200 + s, at.map(|x| 300 + (x >> 16) as usize % 500), |i, l| at[i] >> l & 1 == 1)
+    }).collect();
+    let calm: Vec<Shower> = (0..8).into_par_iter().map(|s| {
+        let at = ahead_of(s + 8);
+        shower(b, 1000 * paper + 220 + s, [1500; 8], |i, l| at[i] >> l & 1 == 1)
+    }).collect();
     let (in_front, on_it) = showers.split_at(4);
     let jobs: Vec<(usize, u32)> = (0..KINDS).flat_map(|t| (0..4).map(move |s| (t, s))).collect();
     let mut films: Vec<(usize, Film)> = jobs
@@ -292,7 +310,7 @@ pub fn exam(a: &Anatomy, genes: &[f32], paper: u32) -> Exam {
                 9 => poke(s, 0, 50),
                 10 => poke(s, 1, 50),
                 11 => drip(s, 0.7, 500),
-                13 => poke(s, 0, 20),
+                13 => poke(s, 0, 10),
                 14 => film(b, salted(7.0, 2.5), fan(0.4), 110 + s, 24000, &|_, _, _| {}),
                 15 => {
                     let mut d = salted(6.0, 2.0);
@@ -308,8 +326,8 @@ pub fn exam(a: &Anatomy, genes: &[f32], paper: u32) -> Exam {
                 18 => soak(plate_of(false), ahead, 140 + s, when(s), false),
                 19 => soak(salted(5.0, 2.5), fan(0.1), 150 + s, 12000 + when(s), true),
                 20 => twice(160 + s, when(s)),
-                // Poked on the head every 6 s while it is at salt.
-                21 => film(b, salted(1.95, 1.5), fan(0.2), 170 + s, 24000, &|k, _, p| p[0] = [if k >= 6000 && k % 600 < 50 { 1.0 } else { 0.0 }; LANES]),
+                // Poked on the head every 4 to 7 s while it is at salt.
+                21 => film(b, salted(1.95, 1.5), fan(0.2), 170 + s, 24000, &|k, _, p| p[0] = std::array::from_fn(|l| (k >= 6000 && k % (400 + 20 * l) < 50) as u8 as f32)),
                 // As a click on the page drops it, 2 to 5 mm from the nose.
                 22 => film(b, plate_of(false), ahead, 180 + s, 2600, &move |k, d, _| {
                     if k == when(s) {
@@ -386,7 +404,9 @@ pub fn exam(a: &Anatomy, genes: &[f32], paper: u32) -> Exam {
         let real = KNOWN[c].1[0] - KNOWN[c].1[1];
         1.0 - ((fires[0][c] - fires[1][c]) / real - 1.0).abs()
     });
-    let again_from = |s: &[Shower]| mean(s.iter().flat_map(|s| s.backed).collect::<Vec<_>>().as_flattened());
+    let again_from = |s: &[Shower]| mean(&s.iter().flat_map(|s| s.backed).collect::<Vec<_>>());
+    let dose = |s: &[Shower]| mean(&s.iter().flat_map(|s| s.dose).collect::<Vec<_>>());
+    let longest = |s: &[Shower]| mean(&s.iter().flat_map(|s| s.longest).collect::<Vec<_>>());
     let mark = |name, value, nothing, everything| Mark { skill: "", name, value, scale: (nothing, everything) };
     let skills = [
         ("crawl", vec![
@@ -408,7 +428,7 @@ pub fn exam(a: &Anatomy, genes: &[f32], paper: u32) -> Exam {
             mark("stay at salt on a grippy plate", stays(&grippy, 5.0), 0.3, 1.0),
             mark("the same on a salty plate", stays(&salty, 5.0), 0.3, 1.0),
             mark("stay at a narrow drop", share(worms(&narrow).map(|(f, l)| late(f, l, 1.95) < 4.5)), 0.5, 1.0),
-            mark("the same, poked every 6 s", share(worms(&poked).map(|(f, l)| late(f, l, 1.95) < 4.5)), 0.3, 1.0),
+            mark("the same, poked again and again", share(worms(&poked).map(|(f, l)| late(f, l, 1.95) < 4.5)), 0.3, 1.0),
             mark("how close it stays, mm", at(worms(&narrow).map(|(f, l)| late(f, l, 1.95)).collect(), 0.5, 9.0), 3.0, 1.2),
             mark("back off from salt that just landed", mean(&every(&landed, &|f, l, w| (f.backing(l, w, w + 500) > 0.3) as u8 as f32)), 0.5, 0.02),
             mark("time backing up at salt, s", at(runs.iter().map(|r| (r.3 - r.2) as f32 * DT).collect(), 0.5, 9.0), 5.0, 1.8),
@@ -432,8 +452,12 @@ pub fn exam(a: &Anatomy, genes: &[f32], paper: u32) -> Exam {
             mark("back up again from one 12 s later", mean(&every(&again, &|f, l, w| (f.backing(l, w + 1200, w + 1600) > 0.5) as u8 as f32)), 0.2, 0.8),
             mark("five more on its body, 10 s apart", again_from(on_it), 0.2, 0.8),
             mark("five more just ahead of it", again_from(in_front), 0.2, 0.8),
-            mark("share of that minute its nose is in it", mean(showers.iter().map(|s| s.within).collect::<Vec<_>>().as_flattened()), 0.7, 0.2),
             mark("how far it gets from them, mm", at(showers.iter().flat_map(|s| s.away).collect(), 0.5, 0.0), 0.0, 8.0),
+            // A worm that can't taste it just crawls on and meets 42 and 17 a minute, so more is worse than not reacting.
+            mark("repellent a minute, drops 3 to 8 s apart", dose(&fast), 65.0, 35.0),
+            mark("the same, 15 s apart", dose(&calm), 30.0, 12.0),
+            mark("longest stretch in it, s", longest(&fast), 50.0, 20.0),
+            mark("the same, 15 s apart ", longest(&calm), 50.0, 12.0),
             mark("turn after it, deg", at(every(&strong, &|f, l, w| turn(f, l, w, w + 800)), 0.5, 0.0), 30.0, 120.0),
             // Filmed reversals mostly lasted 1 to 3 s.
             mark("how long a brief drop sets it back, s", at(every(&strong, &|f, l, w| f.backing(l, w, w + 1000)), 0.5, 9.0), 6.0, 3.0),
@@ -449,7 +473,7 @@ pub fn exam(a: &Anatomy, genes: &[f32], paper: u32) -> Exam {
         ]),
         ("front touch", vec![
             mark("back up when touched in front", backs(&front), 0.3, 1.0),
-            mark("the same, touched for 0.2 s", backs(&brief), 0.0, 1.0),
+            mark("the same, touched for 0.1 s", backs(&brief), 0.0, 1.0),
             mark("turn after that, deg", at(every(&front, &|f, l, w| turn(f, l, w, w + 600)), 0.5, 180.0), 120.0, 40.0),
         ]),
         ("tail touch", vec![
