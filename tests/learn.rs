@@ -23,7 +23,7 @@ fn slopes_match_small_changes() {
         Score::names().iter().zip(asks).all(|(name, x)| !["back", "turn", "heed"].contains(name) || x != 0.0 || *name == "heed" && seed % 2 == 0)
     };
     for first in [1, 2] {
-        let batches: Vec<u32> = (first..60).step_by(2).filter(full).take(3).collect();
+        let batches: Vec<u32> = (first..60).step_by(2).filter(full).take(5).collect();
         for name in ["shape", "straight", "salt", "back", "joints", "turn", "heed", "quiet", "cells"] {
             if first == 2 && name == "heed" {
                 continue;
@@ -31,8 +31,8 @@ fn slopes_match_small_changes() {
             let mut misses: Vec<f32> = batches.par_iter().map(|&b| miss(&a, &g, b, name)).collect();
             misses.sort_by(f32::total_cmp);
             println!("{name} misses by {misses:.3?} in {batches:?}");
-            // In some batches the smallest step tips a worm into doing something else, so one batch proves little.
-            assert!(misses[1] < 0.05, "{name}: {misses:?}");
+            // In some batches the smallest step tips a worm into doing something else. Wrong slopes miss in all of them.
+            assert!(misses[1] < 0.035, "{name}: {misses:?}");
         }
     }
 }

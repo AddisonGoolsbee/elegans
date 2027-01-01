@@ -104,7 +104,7 @@ const NEAR: f32 = 0.15;
 /// What neurons firing as recorded is worth next to behavior, when judging how far training has come.
 const WORTH: f32 = 3.0;
 /// The brain kept is a running average of the ones training steps through, which rides out its jumps.
-const BLEND: f32 = 0.02;
+const BLEND: f32 = 0.005;
 
 /// Share of worms that start a life rested. The others carry on from one before, about 3 lives back on average.
 const RESTED: f64 = 0.25;

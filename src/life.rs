@@ -251,7 +251,7 @@ pub fn lesson(seed: u32, lesson: Lesson) -> Setup {
     let mut gap = [lesson.backs().saturating_add(AFTER); LANES];
     for l in 0..PAIR {
         // Plates differ: wetter or drier, softer or firmer.
-        let grip = u(-1.0, 1.4).exp();
+        let grip = u(-1.0, 1.6).exp();
         let slip = grip * u(0.75, 1.25);
         let ahead = u(0.0, TAU);
         let (side, sigma) = (u(0.0, TAU), u(1.0, 3.5));
