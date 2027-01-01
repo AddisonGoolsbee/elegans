@@ -53,7 +53,7 @@ enum Cmd {
         #[arg(long, default_value_t = 40.0)]
         seconds: f32,
         /// Share of a slope that survives each 10 ms back in time
-        #[arg(long, default_value_t = 0.99)]
+        #[arg(long, default_value_t = 0.997)]
         keep: f32,
         /// Longest slope one worm may add
         #[arg(long, default_value_t = 0.3)]

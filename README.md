@@ -7,13 +7,15 @@ Watch it: https://elegans.gools.be
 It does six things so far, each checked against filmed worms or with the sense behind it cut:
 
 - Crawls with the shape, speed and stride of 12 filmed worms.
-- Finds salt by taste, steering left or right as needed. 97% of worms get within 0.5 mm in 4 minutes, 4% when there is none or they can't taste it.
+- Finds salt by taste, steering left or right as needed, also with repellent in the way.
 - Backs away from repellent on its nose with the backward wave of 40 filmed reversals, and crawls on forward once its tail is in it too.
-- Turns sharply after backing up, curling head to tail as deep as filmed worms do. 97% find salt behind a patch of repellent.
+- Turns after backing up, by different amounts.
 - Backs up and turns when the taste of salt fades, which brings it back to salt it has passed.
-- Backs away from a poke on the front half, and goes forward from a long one on the back half.
+- Backs away from a poke on the front half, and crawls about 1.2 times as fast after one on the tail, as real worms do.
 
-It can't smell or eat yet. It wants ever more salt, where real worms look for the level they grew up with. It circles the salt about 1 mm out instead of settling on it. A poke of half a second on the tail rarely stops it backing up, and one while it crawls doesn't speed it up. Killing AVB barely slows it, where real worms lose about half their speed. It moves right with the wrong neurons: what 62 other kinds of neuron do when it backs up doesn't match brain recordings of real worms at all (correlation -0.04, `examples/recorded.rs`). Its sharp turns are all nearly the same size and always toward the belly, where real ones vary. Skills come back one at a time, each once the ones before it hold up.
+Ten kinds of neuron are also taught to fire as much ahead and in reverse as they do in recordings of real worms. The other 53 recorded kinds are never trained on: of the 24 that clearly change when real worms back up, 20 change the right way here (correlation +0.40, `examples/recorded.rs`).
+
+It can't smell or eat yet. It wants ever more salt, where real worms look for the level they grew up with. It circles the salt about 1 mm out instead of settling on it. Weak salt behind it often goes unnoticed, and after a retreat from repellent it sometimes heads back at it. On a bare plate it almost never backs up unprompted, where real worms do about 4 times a minute. Killing AVB slows it by 13%, where real worms lose about half their speed. Killing some quiet sensory neurons stops it finding salt, which shouldn't happen. Skills come back one at a time, each once the ones before it hold up.
 
 ### Real, guessed and missing
 
@@ -29,9 +31,10 @@ cargo build --release
 cargo test --release
 uv run data/build.py             # rebuild data/brain.json from the published tables
 uv run data/crawl.py              # measure the crawl in recordings of real worms
-target/release/elegans learn runs/mine.json --lesson gaits --seeking 0 --seconds 16 --keep 0.997   # from nothing to crawling both ways in a few minutes
-target/release/elegans learn runs/mine.json --lesson switch --seeking 0 --keep 0.997              # then changing between the two
-target/release/elegans learn runs/mine.json --lesson all --keep 0.997                             # then salt and brief drops
+target/release/elegans learn runs/mine.json --lesson gaits --dishes 2 --gens 5000 --rate 0.02 --seconds 16 --seeking 0 --cells 0.3   # from nothing to crawling both ways
+target/release/elegans learn runs/mine.json --lesson switch --dishes 2 --gens 1500 --rate 0.01 --seeking 0 --cells 0.3              # then changing between the two
+target/release/elegans learn runs/mine.json --lesson hold --dishes 2 --gens 4000 --rate 0.011 --seeking 10 --cells 0.3             # then salt
+target/release/elegans learn runs/mine.json --lesson all --dishes 2 --gens 9000 --rate 0.013 --seeking 8 --cells 0.3              # then brief drops, fading salt and pokes
 target/release/elegans exam runs/mine.json    # one grade for everything it can do, on dishes it never trained on
 target/release/elegans lab runs/mine.json     # against published measurements of real worms
 ./build-web.sh runs/mine.json                 # put it on the page
@@ -60,6 +63,8 @@ target/release/elegans v1 train  # evolve a new one, about a minute
 - Backward crawling from motor neurons that keep their own rhythm: [Gao et al. 2018](https://doi.org/10.7554/eLife.29915)
 - Drag: [Boyle, Berri and Cohen 2012](https://doi.org/10.3389/fncom.2012.00010)
 - Crawling and backing up: 19 recordings from the [Open Worm Movement Database](https://zenodo.org/communities/open-worm-movement-database), Schafer lab
+- Touch on the tail: [Liu et al. 2022](https://arxiv.org/abs/2109.05303)
+- Turning away through the belly side: [Broekmans et al. 2016](https://arxiv.org/abs/1603.04023)
 - Steering: [Iino and Yoshida 2009](https://doi.org/10.1523/JNEUROSCI.3633-08.2009)
 - Brain activity: 40 crawling worms, [Atanas, Kim et al. 2023](https://zenodo.org/records/19388374), measured by `data/neurons.py`
 - Killing neurons: [Roberts et al. 2016](https://doi.org/10.7554/eLife.12572). Its neuron ablation results are kept out of training and used as the test.
