@@ -318,6 +318,9 @@ const DELAY: usize = 50;
 const FADING: usize = 220;
 /// Getting this much farther from the salt in a window counts as leaving, mm. Crawling straight away is 0.8.
 const LEAVING: f32 = 0.3;
+/// Share of the salt around it a worm has to lose in a window before it should turn back. The faintest fades
+/// lose 1% before they ask for it.
+const LOST: f32 = 0.05;
 
 /// Repellent left on a worm some seconds after a drop like the page's fell on it: it backs up, then crawls out.
 fn puddle(since: f32) -> f32 {
@@ -343,6 +346,12 @@ impl Setup {
         (self.untouched().count() * feelers.len()) as f32 * steps
     }
 
+    /// Salt this far from the drop of it.
+    fn salt_at(&self, l: usize, far: f32) -> f32 {
+        let b = &self.dish.salt[0];
+        self.dish.salt_base[l] + b.peak[l] * (-far * far * b.tight[l]).exp()
+    }
+
     /// Dishes with salt to find.
     fn seekers(&self) -> impl Iterator<Item = usize> + '_ {
         (0..LANES).filter(|&l| self.task(l).seeks())
@@ -362,7 +371,7 @@ impl Setup {
     /// Whether it should back up only briefly, with the turn right after.
     fn darts(&self, l: usize) -> bool {
         let brief = matches!(self.lesson, Lesson::Fore | Lesson::All) && self.drop[l].1 != usize::MAX && self.stays[l] == 0;
-        matches!(self.task(l), Task::Fade | Task::Front) || self.soaked[l] || brief && matches!(self.task(l), Task::Drop | Task::Both)
+        matches!(self.task(l), Task::Fade | Task::Front | Task::Salt) || self.soaked[l] || brief && matches!(self.task(l), Task::Drop | Task::Both)
     }
 
     /// How far the turn after backing up falls short of leaving what it met behind, as a share of a sharp turn,
@@ -554,8 +563,10 @@ impl Asks {
         // without an end it would go on backing up. Of 689 filmed reversals the longest took 6.6 s.
         let leaving = |l: usize, i: usize| i > 0 && self.far[i][l] - self.far[i - 1][l] > LEAVING;
         let free = |l: usize| set.task(l).seeks() && leaving(l, i) && self.way[i - 1][l] == Some(Way::Ahead);
+        let back = |l: usize| set.task(l) == Task::Salt && free(l) && set.salt_at(l, self.far[i][l]) < (1.0 - LOST) * set.salt_at(l, self.far[i - 1][l]);
         let cue: [_; LANES] = std::array::from_fn(|l| set.cue(l, i));
-        self.sharp.push(std::array::from_fn(|l| cue[l].is_none() && (set.soaked[l] || !matches!(set.task(l), Task::Tail | Task::Rear)) && !(set.lead[l] > 0 && (i - set.drop[l].2) % set.gap[l] == 0)));
+        let back: [_; LANES] = std::array::from_fn(back);
+        self.sharp.push(std::array::from_fn(|l| back[l] || cue[l].is_none() && (set.soaked[l] || !matches!(set.task(l), Task::Tail | Task::Rear)) && !(set.lead[l] > 0 && (i - set.drop[l].2) % set.gap[l] == 0)));
         self.heed.push(std::array::from_fn(|l| {
             set.task(l) == Task::Rear && cue[l].is_none()
         }));
