@@ -395,8 +395,8 @@ impl Setup {
         out
     }
 
-    /// Background salt at a step. It fades for `FADING` until a worm should back up, then returns, as it
-    /// does for a worm that retraces its path.
+    /// Background salt at a step. It fades for `FADING` until a worm should back up, and returns a window later,
+    /// while it should crawl. Returning any sooner teaches worms to back up from rising salt instead.
     pub fn salt(&self, k: usize) -> Lanes {
         std::array::from_fn(|l| {
             let base = self.dish.salt_base[l];
@@ -405,7 +405,7 @@ impl Setup {
             }
             let since = (k + FADING).checked_sub(SETTLE_STEPS + self.drop[l].2 * WINDOW);
             let since = since.map_or(usize::MAX, |s| s % (self.every() * WINDOW));
-            let lost = if since < FADING { since } else { (2 * FADING).saturating_sub(since) };
+            let lost = if since < FADING + WINDOW { since.min(FADING) } else { (2 * FADING + WINDOW).saturating_sub(since) };
             base * (-self.fade[l] * lost as f32 * DT).exp()
         })
     }
@@ -639,19 +639,32 @@ const STAY: f32 = 0.25;
 const DART: usize = 120;
 const DARTED: f32 = 0.2;
 
-/// How far it should crawl in the same time after a touch on the tail. Ours make 0.28 without one. Real ones sped
-/// up by about 30% on average for a second or two (Liu et al. 2022, figure 2j, 1671 touches).
-const DASHED: f32 = 0.37;
-
-/// Price of moving less than that, back when `heed` is false and ahead when it's true, and its slopes by where
-/// the worm starts, ends and faces at the start. Ignoring either touch costs about 1.
-fn unmoved(heed: bool, from: [f32; 2], to: [f32; 2], facing: f32) -> (f32, [f32; 2], f32) {
-    let (way, want, size) = if heed { (1.0, DASHED, 0.1) } else { (-1.0, DARTED, 2.0 * DARTED) };
+/// Price of backing up less than that, and its slopes by where the worm starts, ends and faces at the start.
+/// Crawling on costs about 1.4.
+fn undarted(from: [f32; 2], to: [f32; 2], facing: f32) -> (f32, [f32; 2], f32) {
     let (s, c) = facing.sin_cos();
     let (x, y) = (to[0] - from[0], to[1] - from[1]);
-    let off = ((way * (x * c + y * s) - want) / size).min(0.0);
-    let by_way = 2.0 * way * off / size;
-    (off * off, [c * by_way, s * by_way], by_way * (y * c - x * s))
+    let off = ((-(x * c + y * s) - DARTED) / (2.0 * DARTED)).min(0.0);
+    let by_back = off / DARTED;
+    (off * off, [-c * by_back, -s * by_back], by_back * (x * s - y * c))
+}
+
+/// How much faster a worm crawls after a touch on the tail than right before it. Real ones sped up by about
+/// 30% on average for a second or two (Liu et al. 2022, figure 2j, 1671 touches).
+const DASH: f32 = 1.3;
+/// Steps before the window after a touch that the crawl before it is measured from and to. The dash is measured
+/// over as many steps from the start of the window.
+const BEFORE: [usize; 2] = [DELAY + DART - 1, DELAY];
+
+/// Price of speeding up less than that, and its slopes by where the worm is at the start and end of both
+/// stretches and by where it faces. Crawling on as before costs about 0.7.
+fn undashed(at: [[f32; 2]; 4], facing: f32) -> (f32, [[f32; 2]; 4], f32) {
+    let (s, c) = facing.sin_cos();
+    let change = |a: usize| at[3][a] - at[2][a] - DASH * (at[1][a] - at[0][a]);
+    let (x, y) = (change(0), change(1));
+    let off = ((x * c + y * s) / 0.1).min(0.0);
+    let by = 2.0 * off / 0.1;
+    (off * off, [DASH, -DASH, -1.0, 1.0].map(|w| [w * by * c, w * by * s]), by * (y * c - x * s))
 }
 
 /// Turns a minute a worm and its mirror twin share over a window, which can't be steering.
@@ -714,7 +727,7 @@ pub fn live(b: &Brain, set: &Setup, seconds: f32) -> Score {
     let mut fits = [Fit::new(Way::Ahead); LANES];
     let mut asks = Asks::default();
     let mut out = Score::default();
-    let mut seen = vec![];
+    let (mut seen, mut trail) = (vec![], Vec::with_capacity(steps));
     let mut spin = 0.0;
     let late = (LATE * seconds / DT) as usize;
     let mut from = [0.0f32; LANES];
@@ -728,6 +741,7 @@ pub fn live(b: &Brain, set: &Setup, seconds: f32) -> Score {
         d.salt_base = set.salt(k);
         w.poke = set.touch(k);
         w.step(b, &d);
+        trail.push(w.body.center);
         if span.contains(&k) {
             let at = k - span.start;
             let i = at / WINDOW;
@@ -738,9 +752,13 @@ pub fn live(b: &Brain, set: &Setup, seconds: f32) -> Score {
                 fits = std::array::from_fn(|l| Fit::new(asks.way[i][l].unwrap_or(Way::Ahead)));
             }
             if at % WINDOW == DART - 1 {
-                for l in (0..LANES).filter(|&l| asks.heed[i][l] || asks.sharp[i][l] && set.darts(l)) {
-                    let heed = asks.heed[i][l];
-                    *if heed { &mut out.heed } else { &mut out.turn } -= unmoved(heed, was.map(|a| a[l]), w.body.center.map(|a| a[l]), plan[l].1).0;
+                for l in (0..LANES).filter(|&l| asks.sharp[i][l] && set.darts(l)) {
+                    out.turn -= undarted(was.map(|a| a[l]), w.body.center.map(|a| a[l]), plan[l].1).0;
+                }
+                let first = k + 1 - DART;
+                for l in (0..LANES).filter(|&l| asks.heed[i][l]) {
+                    let at = [first - BEFORE[0], first - BEFORE[1], first, k].map(|k| trail[k].map(|a| a[l]));
+                    out.heed -= undashed(at, plan[l].1).0;
                 }
             }
             if (at + 1) % WINDOW == 0 {

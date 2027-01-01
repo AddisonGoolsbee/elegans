@@ -267,13 +267,26 @@ fn rewind(b: &Brain, shots: &[Shot], set: &Setup, aim: &Aim, slopes: &mut Slopes
         if span.contains(&k) && [0, DART - 1].contains(&((k - span.start) % WINDOW)) {
             let (i, at) = ((k - span.start) / WINDOW, (k - span.start) % WINDOW);
             let (start, end) = (&shots[span.start + i * WINDOW + 1], &shots[span.start + i * WINDOW + DART]);
-            for l in (0..LANES).filter(|&l| asks.heed[i][l] || asks.sharp[i][l] && set.darts(l)) {
-                let (_, by_end, by_facing) = unmoved(asks.heed[i][l], start.center.map(|a| a[l]), end.center.map(|a| a[l]), facing(&start.angle, l));
-                let price = if asks.heed[i][l] { heed / asks.heeded() } else { turn / asks.turned() };
+            for l in (0..LANES).filter(|&l| asks.sharp[i][l] && set.darts(l)) {
+                let (_, by_end, by_facing) = undarted(start.center.map(|a| a[l]), end.center.map(|a| a[l]), facing(&start.angle, l));
+                let price = turn / asks.turned();
                 for a in 0..2 {
                     body.center[a][l] -= if at == 0 { -price } else { price } * by_end[a];
                 }
                 if at == 0 {
+                    (0..LINKS).for_each(|i| body.angle[i][l] -= price * by_facing / LINKS as f32);
+                }
+            }
+        }
+        for (i, heeds) in asks.heed.iter().enumerate() {
+            let first = span.start + i * WINDOW;
+            let steps = [first - BEFORE[0], first - BEFORE[1], first, first + DART - 1];
+            let Some(p) = steps.iter().position(|&s| s == k) else { continue };
+            for l in (0..LANES).filter(|&l| heeds[l]) {
+                let (_, by, by_facing) = undashed(steps.map(|s| shots[s + 1].center.map(|a| a[l])), facing(&shots[first + 1].angle, l));
+                let price = heed / asks.heeded();
+                (0..2).for_each(|a| body.center[a][l] -= price * by[p][a]);
+                if p == 2 {
                     (0..LINKS).for_each(|i| body.angle[i][l] -= price * by_facing / LINKS as f32);
                 }
             }
