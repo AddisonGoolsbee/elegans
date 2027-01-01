@@ -100,28 +100,18 @@ function tell(what) {
   if (told?.twin) W.stage_free(told.twin);
   told = what && { what, twin: W.stage_copy(stage), at: clock, went: 0, would: 0 };
 }
-function touch(part, at) {
+function touch(part) {
   const { body } = look(), k = part ? 38 : 8;
-  dish.touched(...(at ?? [body[k], body[k + 1]]));
+  dish.touched(body[k], body[k + 1]);
   tell(part ? "You poked its tail." : "You poked its head.");
   W.stage_poke(stage, part);
 }
-function reach(x, y) {
-  const { body } = look();
-  let best = 0.12, part = -1;
-  for (let i = 0; i <= LINKS; i++) { const d = Math.hypot(body[2 * i] - x, body[2 * i + 1] - y); if (d < best) { best = d; part = i < LINKS / 2 ? 0 : 1; } }
-  return part;
-}
-$("dish").onclick = (e) => {
-  const p = dish.where(e), part = pokes ? reach(...p) : -1;
-  part < 0 ? drop(+document.querySelector("[name=tool]:checked").value, ...p) : touch(part, p);
-};
-$("dish").onpointermove = (e) => $("dish").classList.toggle("near", pokes && reach(...dish.where(e)) >= 0);
+$("dish").onclick = (e) => drop(+document.querySelector("[name=tool]:checked").value, ...dish.where(e));
 // Only what this worm can sense
 for (const [k, kind] of [[2, 0], [0, 1], [5, 2]]) if (!awake(k)) document.querySelector(`[name=tool][value="${kind}"]`).parentElement.remove();
 document.querySelector("[name=tool]").checked = true;
 const pokes = awake(11);
-if (!pokes) { $("head").remove(); $("tail").remove(); $("hint").textContent = "Click to drop."; }
+if (!pokes) { $("head").remove(); $("tail").remove(); }
 $("clear").onclick = () => { W.stage_clear(stage); marks.length = 0; };
 if (pokes) { $("head").onclick = () => touch(0); $("tail").onclick = () => touch(1); }
 const pause = (on) => { paused = on; $("pause").setAttribute("aria-pressed", on); $("pause").textContent = on ? "Play" : "Pause"; };

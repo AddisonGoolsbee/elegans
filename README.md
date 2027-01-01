@@ -8,14 +8,14 @@ It does six things so far, each checked against filmed worms or with the sense b
 
 - Crawls with the shape, speed and stride of 12 filmed worms.
 - Finds salt by taste, steering left or right as needed, also with repellent in the way.
-- Backs away from repellent on its nose with the backward wave of 40 filmed reversals, and crawls on forward once its tail is in it too.
+- Backs away from repellent on its nose with the backward wave of 40 filmed reversals, and when a drop lands right on top of it.
 - Turns after backing up, by different amounts.
 - Backs up and turns when the taste of salt fades, which brings it back to salt it has passed.
 - Backs away from a poke on the front half, and crawls about 1.2 times as fast after one on the tail, as real worms do.
 
-Ten kinds of neuron are also taught to fire as much ahead and in reverse as they do in recordings of real worms. The other 53 recorded kinds are never trained on: of the 24 that clearly change when real worms back up, 20 change the right way here (correlation +0.40, `examples/recorded.rs`).
+Ten kinds of neuron are also taught to fire as much ahead and in reverse as they do in recordings of real worms. The other 53 recorded kinds are never trained on: of the 24 that clearly change when real worms back up, 21 change the right way here (correlation +0.43, `examples/recorded.rs`).
 
-It can't smell or eat yet. It wants ever more salt, where real worms look for the level they grew up with. It circles the salt about 1 mm out instead of settling on it. Weak salt behind it often goes unnoticed, and after a retreat from repellent it sometimes heads back at it. On a bare plate it almost never backs up unprompted, where real worms do about 4 times a minute. Killing AVB slows it by 13%, where real worms lose about half their speed. Killing some quiet sensory neurons stops it finding salt, which shouldn't happen. Skills come back one at a time, each once the ones before it hold up.
+It can't smell or eat yet. It wants ever more salt, where real worms look for the level they grew up with. It circles the salt about 0.7 mm out instead of settling on it, reversing too often there. It misses salt 8 mm behind it. After a retreat from repellent it turns too little, about 40 degrees, and often bumps into it again. It ignores a second drop within about 12 s of the first, until it has left that one. On a bare plate it almost never backs up unprompted, where real worms do about 4 times a minute. Killing AVB slows it by 9%, where real worms lose about half their speed. Killing some quiet sensory neurons stops it finding salt, which shouldn't happen. Skills come back one at a time, each once the ones before it hold up.
 
 ### Real, guessed and missing
 
