@@ -138,7 +138,7 @@ const STEADY: usize = 1200;
 /// Steps in one stride.
 const STRIDE: usize = 182;
 const SALT: f32 = 60.0;
-const KINDS: usize = 22;
+const KINDS: usize = 23;
 /// Drops in a row, and steps from one to the next.
 const ROW: (usize, usize) = (6, 1000);
 
@@ -260,6 +260,13 @@ pub fn exam(a: &Anatomy, genes: &[f32], paper: u32) -> Exam {
                 21 => film(b, plate_of(false), ahead, 170 + s, when(s) + ROW.0 * ROW.1, &move |k, d, _| {
                     d.drip = [[k.checked_sub(when(s)).map_or(0.0, |t| puddle((t % ROW.1) as f32 * DT)); LANES]; 2];
                 }),
+                // As a click on the page drops it, 2 to 5 mm from the nose.
+                22 => film(b, plate_of(false), ahead, 180 + s, 2600, &move |k, d, _| {
+                    if k == when(s) {
+                        let r = &mut d.salt[0];
+                        (r.x, r.y, r.peak, r.tight) = ([6.5; LANES], fan(0.5), [SALT; LANES], [0.125; LANES]);
+                    }
+                }),
                 _ => {
                     let mut d = salted(5.0, 2.5);
                     d.drag.iter_mut().flatten().for_each(|x| *x *= 4.0);
@@ -272,7 +279,7 @@ pub fn exam(a: &Anatomy, genes: &[f32], paper: u32) -> Exam {
     films.sort_by_key(|f| f.0);
     let mut sets: Vec<Vec<Film>> = (0..KINDS).map(|_| vec![]).collect();
     films.into_iter().for_each(|(t, f)| sets[t].push(f));
-    let [plain, salt, behind, narrow, edge, weak, strong, held, fades, front, back, long, grippy, brief, distant, hidden, salty, slow, soaked, late_soaked, again, row] = sets.try_into().ok().unwrap();
+    let [plain, salt, behind, narrow, edge, weak, strong, held, fades, front, back, long, grippy, brief, distant, hidden, salty, slow, soaked, late_soaked, again, row, landed] = sets.try_into().ok().unwrap();
     // Windows of steady crawling, and of backing up from repellent that stays.
     let gait = |f: &[Film], way: usize, windows: usize| {
         let seen: Vec<&Fit> = f.iter().flat_map(|f| f.fits[way][..windows].as_flattened()).collect();
@@ -350,6 +357,7 @@ pub fn exam(a: &Anatomy, genes: &[f32], paper: u32) -> Exam {
             mark("the same on a salty plate", stays(&salty, 5.0), 0.3, 1.0),
             mark("stay at a narrow drop", share(worms(&narrow).map(|(f, l)| late(f, l, 1.95) < 4.5)), 0.5, 1.0),
             mark("how close it stays, mm", at(worms(&narrow).map(|(f, l)| late(f, l, 1.95)).collect(), 0.5, 9.0), 1.6, 0.6),
+            mark("back off from salt that just landed", mean(&every(&landed, &|f, l, w| (f.backing(l, w, w + 500) > 0.3) as u8 as f32)), 0.5, 0.02),
             mark("time backing up at salt, s", at(runs.iter().map(|r| (r.3 - r.2) as f32 * DT).collect(), 0.5, 9.0), 5.0, 1.8),
             mark("longest, s", at(runs.iter().map(|r| (r.3 - r.2) as f32 * DT).collect(), 0.995, 9.0), 9.0, 5.0),
             // The longest of 689 filmed ones: 6.6.

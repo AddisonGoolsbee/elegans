@@ -19,6 +19,8 @@ type Lanes = F<LANES>;
 pub const PAIR: usize = LANES / 2;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Task {
+    /// Nothing to find or flee. Salt may land nearby, which real worms crawl on from: it is losing salt that
+    /// makes them turn.
     Bare,
     Salt,
     /// Drops of repellent on the nose now and then, or one that stays there.
@@ -74,7 +76,7 @@ impl Lesson {
             Lesson::Gaits => [Bare, Bare, Bare, Drop, Drop, Drop, Tail, Tail],
             Lesson::Switch => [Bare, Bare, Drop, Drop, Drop, Drop, Tail, Tail],
             Lesson::Hold => [Bare, Salt, Salt, Salt, Drop, Drop, Drop, Tail],
-            Lesson::Fore | Lesson::All if seed % 2 == 0 => [Tail, Salt, Salt, Fade, Both, Drop, Tail, Tail],
+            Lesson::Fore | Lesson::All if seed % 2 == 0 => [Bare, Salt, Salt, Fade, Both, Drop, Tail, Tail],
             Lesson::Fore => [Bare, Salt, Salt, Fade, Both, Front, Drop, Drop],
             Lesson::All => [Bare, Salt, Salt, Fade, Both, Front, Rear, Drop],
         }
@@ -225,6 +227,8 @@ pub struct Setup {
     soaks: [bool; LANES],
     /// Whether repellent falls on all of it at once, as strong on the tail as `tail` says next to the nose.
     soaked: [bool; LANES],
+    /// How many times the background salt goes up at once, and the steps when it does.
+    jump: [(f32, [usize; 2]); LANES],
     /// Share of the background salt lost each second while it fades.
     fade: Lanes,
     seed: u32,
@@ -243,6 +247,7 @@ pub fn lesson(seed: u32, lesson: Lesson) -> Setup {
     let mut drop = [(0.0, 0, 0); LANES];
     let mut tail = [(0.0, 0); LANES];
     let mut fade = [0.0; LANES];
+    let mut jump = [(1.0, [usize::MAX; 2]); LANES];
     let mut rise = [0.0; LANES];
     let mut lead = [0; LANES];
     let mut soaked = [false; LANES];
@@ -271,13 +276,15 @@ pub fn lesson(seed: u32, lesson: Lesson) -> Setup {
         let (puddle, ends, stay) = (u(0.0, 1.0) < 0.6, u(0.0, 1.0) < 0.75, u(1.0, 3.0) as usize);
         let (home, near) = (u(0.0, 1.0) < 0.5, u(0.2, 1.5));
         let (wet, soak, behind) = (u(0.0, 1.0) < 0.5, u(100.0, 1100.0) as usize, u(0.5, 1.2));
+        let (lands, more) = (u(0.0, 1.0) < 0.7, u(1.2f32.ln(), 8f32.ln()).exp());
+        let jumps = [u(400.0, 1700.0), u(1900.0, 3600.0)].map(|k| k as usize);
         let drops = match lesson {
             Lesson::Gaits => (drops.0, usize::MAX, 0),
             Lesson::Switch | Lesson::Hold => (drops.0, DELAY + lesson.backs() * WINDOW, drops.2),
             Lesson::Fore | Lesson::All => (weak, drops.1, drops.2),
         };
         let task = lesson.tasks(seed)[l];
-        let whole = matches!(lesson, Lesson::Fore | Lesson::All) && (task == Task::Tail && l == 6 || task == Task::Both && wet);
+        let whole = matches!(lesson, Lesson::Fore | Lesson::All) && (task == Task::Tail && l == 6 && wet || task == Task::Both && wet);
         for (l, side) in [(l, side), (l + PAIR, -side)] {
             dish.drag[0][l] *= grip;
             dish.drag[1][l] *= slip;
@@ -314,6 +321,10 @@ pub fn lesson(seed: u32, lesson: Lesson) -> Setup {
                     fade[l] = rate;
                     dish.salt_base[l] = base;
                 }
+                Task::Bare if lands && matches!(lesson, Lesson::Fore | Lesson::All) => {
+                    jump[l] = (more, jumps);
+                    dish.salt_base[l] = base.min(20.0);
+                }
                 Task::Tail => (drop[l], tail[l]) = ((drops.0, usize::MAX, drops.2), late),
                 _ => {}
             }
@@ -330,7 +341,7 @@ pub fn lesson(seed: u32, lesson: Lesson) -> Setup {
             }
         }
     }
-    Setup { worn: None, dish, heading, start, lesson, drop, lead, rise, tail, gap, stays, soaks, soaked, fade, seed }
+    Setup { worn: None, dish, heading, start, lesson, drop, lead, rise, tail, gap, stays, soaks, soaked, jump, fade, seed }
 }
 
 /// Windows of crawling on after a drop, the first of them to change over.
@@ -505,7 +516,8 @@ impl Setup {
         std::array::from_fn(|l| {
             let base = self.dish.salt_base[l];
             if self.fade[l] == 0.0 {
-                return base;
+                let (more, at) = self.jump[l];
+                return base * more.powi(at.iter().filter(|&&at| k >= at).count() as i32);
             }
             let since = (k + FADING).checked_sub(SETTLE_STEPS + self.drop[l].2 * WINDOW);
             let since = since.map_or(usize::MAX, |s| s % (self.gap[l] * WINDOW));
