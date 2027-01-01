@@ -12,11 +12,8 @@ fn slopes_match_small_changes() {
     let a = Anatomy::load();
     // Not the published brain: one near a tipping point has slopes too short to measure.
     let mut g = Genome::read(&a, "tests/brain.json".as_ref()).genes;
-    // Tiring has a corner at zero.
-    a.sections()
-        .iter()
-        .filter(|s| s.0 == "fatigue")
-        .for_each(|s| g[s.1.clone()].iter_mut().for_each(|x| *x = x.max(0.05)));
+    // Changes past a limit do nothing, so start just inside.
+    g.iter_mut().zip(a.limits()).for_each(|(g, [lo, hi])| *g = g.clamp(lo + 0.05, hi - 0.05));
     // An even and an odd batch, which have different tasks. Each asks for everything within 14 s.
     for (dishes, name) in [6, 1]
         .into_iter()

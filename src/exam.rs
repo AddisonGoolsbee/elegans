@@ -266,7 +266,10 @@ pub fn exam(a: &Anatomy, genes: &[f32], paper: u32) -> Exam {
         let middle = mean(&sharp);
         (sharp.iter().map(|t| (t - middle).powi(2)).sum::<f32>() / sharp.len() as f32).sqrt()
     };
-    let quick: Vec<f32> = every(&back, &|f, l, w| f.mean_speed(l, w + 50, w + 150) / f.mean_speed(l, w - 400, w).max(0.05));
+    let quick: Vec<f32> = every(&back, &|f, l, w| {
+        let before = f.mean_speed(l, w - 400, w);
+        1.0 + (f.mean_speed(l, w + 50, w + 150) - before) / before.max(0.2)
+    });
     let fires = [0, 1].map(|way| {
         let films = || [&strong, &fades, &front].into_iter().flatten().map(|f| &f.known[way]);
         let steps: f32 = films().map(|k| k.1).sum::<f32>().max(1.0);

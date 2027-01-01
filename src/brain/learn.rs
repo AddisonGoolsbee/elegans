@@ -253,7 +253,8 @@ impl Anatomy {
                 out[k][l] += w * d[l];
             }
         };
-        let grow = |v: f32| if (-4.0..3.0).contains(&v) { v.exp() } else { 0.0 };
+        // Genes past their limits get slopes as if at the limit, or they could never come back.
+        let grow = |v: f32| v.clamp(-4.0, 3.0).exp();
         let next = |used: &mut Vec<usize>, start: &[u32], i: usize| {
             used[i] += 1;
             (start[i] as usize + (used[i] - 1) / 2, (used[i] - 1) % 2)
@@ -280,14 +281,10 @@ impl Anatomy {
             add(at.hold + c, -0.5, &s.bias[i]);
             // Passed on below zero too, so a tireless neuron can learn to tire.
             add(at.fatigue + c, 1.0, &s.fatigue[i]);
-            if (-2.0..3.5).contains(&g[at.rest + c]) {
-                add(at.rest + c, -b.rest[i], &s.rest[i]);
-            }
-            if (-1.2..3.0).contains(&g[at.tau + c]) {
-                add(at.tau + c, -b.rate[i], &s.rate[i]);
-                add(at.tau + c, -0.5 * b.jitter[i], &s.jitter[i]);
-                add(at.tau + c, b.decay[i] * (1.0 - b.decay[i]), &s.decay[i]);
-            }
+            add(at.rest + c, -b.rest[i], &s.rest[i]);
+            add(at.tau + c, -b.rate[i], &s.rate[i]);
+            add(at.tau + c, -0.5 * b.jitter[i], &s.jitter[i]);
+            add(at.tau + c, b.decay[i] * (1.0 - b.decay[i]), &s.decay[i]);
         }
         let mut used = vec![0; MUSCLES];
         for (k, e) in self.data.neuromuscular.iter().enumerate() {
@@ -298,18 +295,17 @@ impl Anatomy {
         for o in 0..ORGANS.len() {
             add(at.organ_bias + o, 1.0, &s.organ_bias[o]);
         }
-        let live = |p: usize| if (-4.0..3.0).contains(&g[p]) { 1.0 } else { 0.0 };
         for (e, (i, organ, _)) in self.data.organs.iter().enumerate() {
             let o = ORGANS.iter().position(|x| x == organ).unwrap();
             let p = at.organ + self.class[*i] * ORGANS.len() + o;
-            add(p, b.organ[e].2 * live(p), &s.organ[e]);
+            add(p, b.organ[e].2, &s.organ[e]);
         }
         let mut used = vec![0; NEURONS];
         for (k, a) in self.data.amines.iter().enumerate() {
             let p = at.amine + k;
             for &i in &a.to {
                 let (n, h) = next(&mut used, &b.mood_start, i);
-                add(p, b.mood[n][h].1 * live(p), &s.mood[n][h]);
+                add(p, b.mood[n][h].1, &s.mood[n][h]);
             }
         }
         for (k, a) in self.data.peptides.iter().enumerate() {
@@ -320,14 +316,14 @@ impl Anatomy {
         }
         for (e, x) in b.sense.iter().enumerate() {
             let p = at.sense + x.0 as usize;
-            add(p, x.2 * live(p), &s.sense[e]);
+            add(p, x.2, &s.sense[e]);
         }
         for ((k, _, lo, hi, side), s) in self.feelers().into_iter().zip(&s.feel) {
             add(at.feel + k, side / (8.0 * (hi - lo + 1) as f32), s);
         }
         for i in 0..3 {
             let p = at.adapt + i;
-            add(p, if (-2.0..2.0).contains(&g[p]) { -b.adapt[i] } else { 0.0 }, &s.adapt[i]);
+            add(p, -b.adapt[i], &s.adapt[i]);
         }
         out
     }

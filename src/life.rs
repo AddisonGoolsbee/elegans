@@ -649,9 +649,10 @@ fn undarted(from: [f32; 2], to: [f32; 2], facing: f32) -> (f32, [f32; 2], f32) {
     (off * off, [-c * by_back, -s * by_back], by_back * (x * s - y * c))
 }
 
-/// How much faster a worm crawls after a touch on the tail than right before it. Real ones sped up by about
-/// 30% on average for a second or two (Liu et al. 2022, figure 2j, 1671 touches).
-const DASH: f32 = 1.3;
+/// How much farther a worm should crawl after a touch on the tail than right before it, mm. Real ones sped up by
+/// about 30% on average for a second or two (Liu et al. 2022, figure 2j, 1671 touches), and ours make 0.28.
+/// Asking for a ratio instead would reward crawling slowly all the time.
+const DASH: f32 = 0.085;
 /// Steps before the window after a touch that the crawl before it is measured from and to. The dash is measured
 /// over as many steps from the start of the window.
 const BEFORE: [usize; 2] = [DELAY + DART - 1, DELAY];
@@ -660,11 +661,11 @@ const BEFORE: [usize; 2] = [DELAY + DART - 1, DELAY];
 /// stretches and by where it faces. Crawling on as before costs about 0.7.
 fn undashed(at: [[f32; 2]; 4], facing: f32) -> (f32, [[f32; 2]; 4], f32) {
     let (s, c) = facing.sin_cos();
-    let change = |a: usize| at[3][a] - at[2][a] - DASH * (at[1][a] - at[0][a]);
+    let change = |a: usize| at[3][a] - at[2][a] - at[1][a] + at[0][a];
     let (x, y) = (change(0), change(1));
-    let off = ((x * c + y * s) / 0.1).min(0.0);
+    let off = ((x * c + y * s - DASH) / 0.1).min(0.0);
     let by = 2.0 * off / 0.1;
-    (off * off, [DASH, -DASH, -1.0, 1.0].map(|w| [w * by * c, w * by * s]), by * (y * c - x * s))
+    (off * off, [1.0, -1.0, -1.0, 1.0].map(|w| [w * by * c, w * by * s]), by * (y * c - x * s))
 }
 
 /// Turns a minute a worm and its mirror twin share over a window, which can't be steering.

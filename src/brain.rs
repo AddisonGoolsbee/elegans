@@ -332,6 +332,28 @@ impl Anatomy {
         self.neurons.iter().position(|n| n.name == name).unwrap_or_else(|| panic!("no neuron {name}"))
     }
 
+    /// How far training may take each gene. Past these, `compile` would ignore it.
+    pub fn limits(&self) -> Vec<[f32; 2]> {
+        let mut out = vec![[f32::NEG_INFINITY, f32::INFINITY]; self.at.len];
+        for (part, span) in self.sections() {
+            let limit = match part {
+                "gap" | "muscle" | "organ" | "amine" => [-4.0, 3.0],
+                "tau" => [-1.2, 3.0],
+                "rest" => [-2.0, 3.5],
+                "adapt" => [-2.0, 2.0],
+                "fatigue" => [0.0, f32::INFINITY],
+                // Training would rather deafen a worm than teach it a hard response. Real receptor cells respond strongly.
+                "sense" => [0.0, 3.0],
+                _ => continue,
+            };
+            out[span].fill(limit);
+        }
+        for (k, _) in self.data.chemical.iter().enumerate().filter(|(_, e)| e.3 != 0.0) {
+            out[self.at.synapse + self.pair[k]] = [-4.0, 3.0];
+        }
+        out
+    }
+
     /// Starting point for evolution: every neuron sits mid-range, stretch feedback in place.
     fn set_start(&mut self) {
         for (i, f) in FEEL.iter().enumerate() {

@@ -111,11 +111,13 @@ struct Climb {
     square: Vec<f32>,
     rate: f32,
     gens: usize,
+    limits: Vec<[f32; 2]>,
 }
 
 impl Climb {
-    fn new(n: usize, rate: f32, gens: usize) -> Self {
-        Self { mean: vec![0.0; n], square: vec![0.0; n], rate, gens }
+    fn new(a: &Anatomy, rate: f32, gens: usize) -> Self {
+        let n = a.at.len;
+        Self { mean: vec![0.0; n], square: vec![0.0; n], rate, gens, limits: a.limits() }
     }
 
     /// `slope` is along each gene measured in units of its scale. `seen` counts the slopes behind the
@@ -130,6 +132,7 @@ impl Climb {
             let (mh, vh) = (*m / (1.0 - 0.9f32.powi(seen as i32)), *v / (1.0 - 0.99f32.powi(seen as i32)));
             genes[i] += rate * a.scale[i] * mh / (vh.sqrt() + 1e-6);
             genes[i] += 2e-3 * rate * (a.start[i] - genes[i]);
+            genes[i] = genes[i].clamp(self.limits[i][0], self.limits[i][1]);
         }
     }
 }
@@ -158,7 +161,7 @@ fn report(a: &Anatomy, from: &mut Genome, on: Lesson, seconds: f32, clock: std::
 
 pub fn evolve(a: &Anatomy, mut from: Genome, plan: &Plan, out: &Path) -> Genome {
     let n = a.at.len;
-    let mut climb = Climb::new(n, plan.rate, plan.gens);
+    let mut climb = Climb::new(a, plan.rate, plan.gens);
     let mut rng = Mt::new(plan.seed);
     let clock = std::time::Instant::now();
     for g in 1..=plan.gens {
@@ -216,12 +219,12 @@ pub struct Course {
 
 pub fn learn(a: &Anatomy, mut from: Genome, plan: &Course, out: &Path) -> Genome {
     let n = a.at.len;
-    let mut climb = Climb::new(n, plan.rate, plan.gens);
+    let mut climb = Climb::new(a, plan.rate, plan.gens);
     let mut rng = Mt::new(plan.seed);
     let clock = std::time::Instant::now();
     let aim = Aim { price: prices(plan.seeking), keep: plan.keep };
     let on_cells = Aim { price: std::array::from_fn(|i| if i == TERMS - 1 { 1.0 } else { 0.0 }), keep: plan.keep };
-    let mut climb_cells = Climb::new(n, 0.0, plan.gens);
+    let mut climb_cells = Climb::new(a, 0.0, plan.gens);
     let extra = if plan.cells > 0.0 { (plan.dishes / 4).max(1) } else { 0 };
     let mut push = 0.0;
     let worth = |s: &Score| s.total(1.0) + if plan.cells > 0.0 { WORTH * s.cells } else { 0.0 };
@@ -288,8 +291,8 @@ pub fn learn(a: &Anatomy, mut from: Genome, plan: &Course, out: &Path) -> Genome
             } else if total < peak.0 - FALL {
                 from.genes.clone_from(&peak.1);
                 at.clone_from(&peak.1);
-                climb = Climb::new(n, 0.5 * climb.rate, plan.gens);
-                climb_cells = Climb::new(n, 0.0, plan.gens);
+                climb = Climb::new(a, 0.5 * climb.rate, plan.gens);
+                climb_cells = Climb::new(a, 0.0, plan.gens);
                 fresh = g;
                 println!("fell too far, back to the best at rate {}", climb.rate);
             }
