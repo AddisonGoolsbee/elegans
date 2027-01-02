@@ -2,7 +2,7 @@
 
     target/release/settle models/worm.json > runs/worm.settled.json
     uv run python atlas.py score runs/worm.settled.json
-    uv run python atlas.py train runs/worm.settled.json by_class runs/worm-by_class.json 300
+    uv run python atlas.py train runs/worm.settled.json by_class runs/worm-by_class.json 300 0.02
 
 `settle` (train/settle) gives the genes, their limits and the senses the held worm has, the same as `atlas.rs`.
 """
@@ -143,4 +143,4 @@ if __name__ == "__main__":
         d, before, _, _ = read(sys.argv[2])
         moved(d, before, read(sys.argv[3])[1])
     elif sys.argv[1] == "train":
-        train(sys.argv[2], sys.argv[3], sys.argv[4], int(sys.argv[5]))
+        train(sys.argv[2], sys.argv[3], sys.argv[4], int(sys.argv[5]), rate=float(sys.argv[6]))
