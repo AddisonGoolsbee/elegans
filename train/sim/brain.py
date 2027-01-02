@@ -1,0 +1,347 @@
+"""`src/brain.rs`: genes to a brain, and one 10 ms step of it."""
+import json
+from pathlib import Path
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+
+NEURONS = 302
+MUSCLES = 95
+SENSES = 19
+POOLS = 19
+AMINES = 4
+JOINTS = 24
+DT = 0.01
+DRIVE = 6.0
+COUPLING = 1.0
+NOISE = 0.5
+MUSCLE_DRIVE = 3.0
+MUSCLE_TONE = 0.3
+MUSCLE_TAU = 0.1
+AMINE_TAU = 2.0
+PEPTIDE_TAU = 10.0
+MOOD_EVERY = 10
+REACH = 6.0
+
+SENSE_NAMES = [
+    "SaltUp", "SaltDown", "OdorUp", "OdorDown", "FoodSmell", "Repellent", "TailRepellent", "Warming", "Oxygen",
+    "OxygenDrop", "Nose", "FrontTouch", "BackTouch", "Lawn", "Swallow", "Stretch", "GutClock", "Hunger", "Fed",
+]
+S = {n: i for i, n in enumerate(SENSE_NAMES)}
+AWAKE = ["SaltUp", "SaltDown", "Stretch", "Repellent", "TailRepellent", "FrontTouch", "BackTouch"]
+RECEPTORS = [
+    ("SaltUp", ["ASEL"]),
+    ("SaltDown", ["ASER"]),
+    ("OdorUp", ["AWAL", "AWAR"]),
+    ("OdorDown", ["AWCL", "AWCR"]),
+    ("FoodSmell", ["ASIL", "ASIR", "ASJL", "ASJR", "ASKL", "ASKR", "ASGL", "ASGR", "ADFL", "ADFR"]),
+    ("Repellent", ["ASHL", "ASHR", "ADLL", "ADLR", "AWBL", "AWBR"]),
+    ("TailRepellent", ["PHAL", "PHAR", "PHBL", "PHBR"]),
+    ("Warming", ["AFDL", "AFDR"]),
+    ("Oxygen", ["URXL", "URXR", "AQR", "PQR"]),
+    ("OxygenDrop", ["BAGL", "BAGR"]),
+    ("Nose", ["FLPL", "FLPR", "OLQDL", "OLQDR", "OLQVL", "OLQVR", "IL1L", "IL1R", "IL1DL", "IL1DR", "IL1VL",
+              "IL1VR", "ASHL", "ASHR"]),
+    ("FrontTouch", ["ALML", "ALMR", "AVM"]),
+    ("BackTouch", ["PLML", "PLMR"]),
+    ("Lawn", ["CEPDL", "CEPDR", "CEPVL", "CEPVR", "ADEL", "ADER", "PDEL", "PDER"]),
+    ("Swallow", ["NSML", "NSMR"]),
+    ("Stretch", ["DVA", "PVDL", "PVDR"]),
+    ("GutClock", ["AVL", "DVB"]),
+    ("Hunger", ["RICL", "RICR"]),
+    ("Fed", ["ASIL", "ASIR"]),
+]
+FEEL = [
+    ("DB", "VB", "ahead"),
+    ("DA", "VA", "behind"),
+    ("AS", "-", "behind"),
+    ("SMDD", "SMDV", "head"),
+    ("RMDD", "RMDV", "head"),
+    ("SMBD", "SMBV", "head"),
+    ("RMED", "RMEV", "head"),
+]
+CHEMICALS = [
+    "dopamine", "serotonin", "tyramine", "octopamine", "pdf-1", "pdf-2", "flp-1", "flp-4", "flp-5", "flp-10",
+    "flp-13", "flp-15", "flp-17", "flp-18", "flp-21", "nlp-1", "nlp-12", "nlp-24", "ntc-1",
+]
+ORGANS = ["pharynx", "vulva", "gut"]
+PLUS = {"dop-1", "dop-4", "ser-1", "ser-5", "ser-7", "ser-3", "ser-6"}
+MINUS = {"dop-2", "dop-3", "lgc-53", "mod-1", "ser-4", "lgc-55", "ser-2", "tyra-2", "tyra-3", "octr-1"}
+SECTIONS = ["synapse", "gap", "muscle", "organ", "organ_bias", "bias", "tau", "hold", "fatigue", "rest", "amine",
+            "peptide", "sense", "feel", "adapt"]
+
+f32 = np.float32
+
+
+def number(keys):
+    seen = {}
+    ids = [seen.setdefault(k, len(seen)) for k in keys]
+    return np.array(ids), len(seen)
+
+
+def rust_round(x):
+    return np.sign(x) * np.floor(np.abs(x) + 0.5)
+
+
+def sign_of(receptor):
+    if receptor in PLUS:
+        return 1.0
+    if receptor in MINUS:
+        return -1.0
+    raise ValueError(f"no sign for {receptor}")
+
+
+class Anatomy:
+    """The fixed wiring, and which gene feeds which weight."""
+
+    def __init__(self, path=Path(__file__).resolve().parents[2] / "data" / "brain.json"):
+        d = json.loads(Path(path).read_text())
+        chemical = sorted(d["chemical"], key=lambda e: (e[1], e[0]))
+        self.neurons = d["neurons"]
+        names = [n["name"] for n in self.neurons]
+        self.index = {n: i for i, n in enumerate(names)}
+        cls, n_class = number(n["class"] for n in self.neurons)
+        self.classes = n_class
+        pair, pairs = number((cls[e[0]], cls[e[1]]) for e in chemical)
+        gap = d["gap"]
+        gap_pair, gap_pairs = number((min(cls[e[0]], cls[e[1]]), max(cls[e[0]], cls[e[1]])) for e in gap)
+        nm = d["neuromuscular"]
+
+        total = np.zeros(NEURONS, f32)
+        for e in chemical:
+            total[e[1]] += f32(e[2])
+        share = np.array([DRIVE * f32(e[2]) / max(total[e[1]], f32(20.0)) for e in chemical], f32)
+        gaps = np.zeros(NEURONS, f32)
+        for e in gap:
+            gaps[e[0]] += f32(e[2])
+            gaps[e[1]] += f32(e[2])
+        gap_share = np.array([COUPLING * f32(e[2]) / max(np.sqrt(gaps[e[0]] * gaps[e[1]]), f32(10.0)) for e in gap], f32)
+        onto = np.zeros(MUSCLES, f32)
+        for e in nm:
+            onto[e[1]] += f32(e[2])
+        muscle_share = np.array([MUSCLE_DRIVE * f32(e[2]) / max(onto[e[1]], f32(1.0)) for e in nm], f32)
+
+        sizes = [pairs, gap_pairs, n_class, n_class * 3, 3, n_class, n_class, n_class, n_class, n_class,
+                 len(d["amines"]), len(d["peptides"]), SENSES, len(FEEL), 3]
+        self.at = dict(zip(SECTIONS, np.concatenate([[0], np.cumsum(sizes)[:-1]]).astype(int)))
+        self.len = int(sum(sizes))
+        at = self.at
+
+        # Chemical synapses and gap junctions, as rows of one matrix read by [fire, level].
+        self.syn_src = np.array([e[0] for e in chemical])
+        self.syn_dst = np.array([e[1] for e in chemical])
+        self.syn_gene = at["synapse"] + pair
+        self.syn_sign = np.array([e[3] for e in chemical], f32)
+        self.syn_share = share
+        self.expected = np.zeros(NEURONS, f32)
+        for k, e in enumerate(chemical):
+            self.expected[e[1]] += f32(0.5) * share[k] * f32(e[3])
+        self.gap_a = np.array([e[0] for e in gap])
+        self.gap_b = np.array([e[1] for e in gap])
+        self.gap_gene = at["gap"] + gap_pair
+        self.gap_share = gap_share
+        self.cls = cls
+
+        self.nm_src = np.array([e[0] for e in nm])
+        self.nm_dst = np.array([e[1] for e in nm])
+        self.nm_gene = at["muscle"] + cls[self.nm_src]
+        self.nm_w = muscle_share * np.array([e[3] for e in nm], f32)
+        self.muscle_bias = np.full(MUSCLES, MUSCLE_TONE, f32)
+        for k, e in enumerate(nm):
+            self.muscle_bias[e[1]] -= f32(0.5) * f32(e[3]) * muscle_share[k]
+
+        organs = d["organs"]
+        totals = {o: sum(f32(e[2]) for e in organs if e[1] == o) for o in ORGANS}
+        self.org_src = np.array([e[0] for e in organs])
+        self.org_dst = np.array([ORGANS.index(e[1]) for e in organs])
+        self.org_gene = at["organ"] + cls[self.org_src] * 3 + self.org_dst
+        self.org_w = np.array([8.0 * f32(e[2]) / totals[e[1]] for e in organs], f32)
+
+        self.mood_to, self.mood_pool, self.mood_gene, self.mood_sign, self.mood_amine = [], [], [], [], []
+        from_at = np.zeros((NEURONS, POOLS), f32)
+        done = set()
+        for part, kind in [("amines", True), ("peptides", False)]:
+            for k, a in enumerate(d[part]):
+                m = CHEMICALS.index(a["amine"])
+                for i in a["to"]:
+                    self.mood_to.append(i)
+                    self.mood_pool.append(m)
+                    self.mood_gene.append(at["amine" if kind else "peptide"] + k)
+                    self.mood_sign.append(sign_of(a["receptor"]) if kind else 1.0)
+                    self.mood_amine.append(kind)
+                if m not in done:
+                    done.add(m)
+                    for i in a["from"]:
+                        from_at[i, m] += f32(1.0) / f32(len(a["from"]))
+        self.amine_from = from_at
+        self.mood_to, self.mood_pool, self.mood_gene = map(np.array, (self.mood_to, self.mood_pool, self.mood_gene))
+        self.mood_sign = np.array(self.mood_sign, f32)
+        self.mood_amine = np.array(self.mood_amine)
+
+        self.sense_s, self.sense_i = [], []
+        for s, cells in RECEPTORS:
+            if s in AWAKE:
+                for c in cells:
+                    self.sense_s.append(S[s])
+                    self.sense_i.append(self.index[c])
+        self.sense_s, self.sense_i = np.array(self.sense_s), np.array(self.sense_i)
+
+        self.feel_i, self.feel_j, self.feel_gene, self.feel_w = [], [], [], []
+        for k, (dorsal, ventral, reach) in enumerate(FEEL):
+            for i, n in enumerate(self.neurons):
+                if n["name"].startswith(dorsal):
+                    side = 1.0
+                elif n["name"].startswith(ventral):
+                    side = -1.0
+                else:
+                    continue
+                if n["row"] is None:
+                    continue
+                row = f32(n["row"]) - f32(1.0)
+                lo, hi = {"ahead": (row - REACH, row - 1.0), "behind": (row + 1.0, row + REACH), "head": (0.0, 4.0)}[reach]
+                lo = int(np.clip(rust_round(f32(lo)), 0, JOINTS - 1))
+                hi = int(np.clip(rust_round(f32(hi)), lo, JOINTS - 1))
+                for j in range(lo, hi + 1):
+                    self.feel_i.append(i)
+                    self.feel_j.append(j)
+                    self.feel_gene.append(at["feel"] + k)
+                    self.feel_w.append(side / (8.0 * (hi - lo + 1)))
+        self.feel_i, self.feel_j, self.feel_gene = map(np.array, (self.feel_i, self.feel_j, self.feel_gene))
+        self.feel_w = np.array(self.feel_w, f32)
+
+        self.pool_rate = np.array([DT * MOOD_EVERY / (AMINE_TAU if m < AMINES else PEPTIDE_TAU) for m in range(POOLS)], f32)
+
+
+def pin(x, lo, hi):
+    """Clamp whose slope passes through, as `gene_slopes` gives genes past a limit the slope at it."""
+    return x + jax.lax.stop_gradient(jnp.clip(x, lo, hi) - x)
+
+
+def grow(v):
+    return jnp.exp(pin(v, -4.0, 3.0))
+
+
+def compile(a: Anatomy, g):
+    """`Anatomy::compile`: genes to dense weights. Matrices are [from, to] so a batch of worms can matmul them."""
+    c = a.cls
+    syn = g[a.syn_gene]
+    w = a.syn_share * jnp.where(a.syn_sign == 0.0, syn, a.syn_sign * grow(syn))
+    inputs = jnp.zeros((2 * NEURONS, NEURONS), jnp.float32).at[a.syn_src, a.syn_dst].add(w)
+    gw = a.gap_share * grow(g[a.gap_gene])
+    inputs = inputs.at[NEURONS + a.gap_b, a.gap_a].add(gw).at[NEURONS + a.gap_a, a.gap_b].add(gw)
+    leak = jnp.zeros(NEURONS).at[a.gap_a].add(gw).at[a.gap_b].add(gw)
+
+    hold = g[a.at["hold"] + c]
+    rate = DT / (0.1 * jnp.exp(pin(g[a.at["tau"] + c], -1.2, 3.0)))
+    muscle = jnp.zeros((NEURONS, MUSCLES)).at[a.nm_src, a.nm_dst].add(a.nm_w * grow(g[a.nm_gene]))
+    organ = jnp.zeros((NEURONS, 3)).at[a.org_src, a.org_dst].add(a.org_w * grow(g[a.org_gene]))
+    mg = g[a.mood_gene]
+    amine_w = jnp.where(mg == -jnp.inf, 0.0, 0.5 * grow(jnp.where(mg == -jnp.inf, 0.0, mg)))
+    mw = jnp.where(a.mood_amine, a.mood_sign * amine_w, mg)
+    mood = jnp.zeros((POOLS, NEURONS)).at[a.mood_pool, a.mood_to].add(mw)
+    sense = jnp.zeros((SENSES, NEURONS)).at[a.sense_s, a.sense_i].add(4.0 * grow(g[a.at["sense"] + a.sense_s]))
+    feel = jnp.zeros((JOINTS, NEURONS)).at[a.feel_j, a.feel_i].add(a.feel_w * g[a.feel_gene])
+    return dict(
+        inputs=inputs,
+        bias=g[a.at["bias"] + c] - a.expected - 0.5 * hold,
+        hold=hold,
+        fatigue=pin(g[a.at["fatigue"] + c], 0.0, jnp.inf),
+        rest=DT / jnp.exp(pin(g[a.at["rest"] + c], -2.0, 3.5)),
+        rate=rate,
+        jitter=NOISE * jnp.sqrt(rate),
+        decay=1.0 / (1.0 + rate * (1.0 + leak)),
+        muscle=muscle,
+        muscle_bias=jnp.asarray(a.muscle_bias),
+        organ=organ,
+        organ_bias=g[a.at["organ_bias"] : a.at["organ_bias"] + 3],
+        amine_from=jnp.asarray(a.amine_from),
+        pool_rate=jnp.asarray(a.pool_rate),
+        mood=mood,
+        sense=sense,
+        feel=feel,
+        adapt=DT / (2.0 * jnp.exp(pin(g[a.at["adapt"] : a.at["adapt"] + 3], -2.0, 2.0))),
+    )
+
+
+def release(x):
+    return 0.5 + 0.5 * x / (1.0 + jnp.abs(x))
+
+
+# xorshift32 is linear over bits, so the k-th draw is a fixed bit matrix times the state and all 302 draws of
+# a step come at once instead of one after another.
+def _xorshift(v):
+    v = v ^ (v << np.uint32(13))
+    v = v ^ (v >> np.uint32(17))
+    return v ^ (v << np.uint32(5))
+
+
+def _jumps():
+    cols = np.zeros((NEURONS, 32), np.uint32)
+    v = (np.uint32(1) << np.arange(32, dtype=np.uint32)).astype(np.uint32)
+    for k in range(NEURONS):
+        v = _xorshift(v)
+        cols[k] = v
+    return cols
+
+
+JUMPS = _jumps()
+
+
+def seeds(seed, lanes=16):
+    """`Noise::new`: the starting state of each lane."""
+    h = np.uint32(seed) ^ np.uint32(0x9E3779B9)
+    out = np.zeros(lanes, np.uint32)
+    with np.errstate(over="ignore"):
+        for l in range(lanes):
+            for _ in range(3):
+                h = np.uint32((h ^ (h >> np.uint32(15))) * np.uint32(0x2C1B3C6D) + np.uint32(0x9E3779B9))
+                h ^= h >> np.uint32(12)
+            out[l] = h | np.uint32(1)
+    return out
+
+
+def draws(state):
+    """The 302 draws of one step, uniform in [-1, 1), and the state after them."""
+    bits = (state >> jnp.arange(32, dtype=jnp.uint32)) & jnp.uint32(1)
+    x = jnp.where(bits.astype(bool), jnp.asarray(JUMPS), jnp.uint32(0))
+    while x.shape[-1] > 1:
+        h = x.shape[-1] // 2
+        x = x[..., :h] ^ x[..., h:]
+    v = x[..., 0]
+    u = jax.lax.bitcast_convert_type(v, jnp.int32).astype(jnp.float32) * (1.0 / 2147483648.0)
+    return u, v[-1]
+
+
+def mind_start():
+    z = jnp.zeros(NEURONS)
+    return dict(level=z, tired=z + 0.5, muscle=jnp.zeros(MUSCLES), organ=jnp.zeros(3), chemical=jnp.zeros(POOLS), mood=z)
+
+
+def mind_step(b, m, senses, curvature, tick, noise):
+    """`Mind::step` for one worm. `tick` is the step count, `noise` the xorshift state. Returns both new."""
+    level = m["level"]
+    fire = release(level)
+    drive = senses @ b["sense"] + curvature @ b["feel"]
+    refresh = tick % MOOD_EVERY == 0
+    pool = fire @ b["amine_from"]
+    chemical = jnp.where(refresh, m["chemical"] + b["pool_rate"] * (pool - m["chemical"]), m["chemical"])
+    mood = jnp.where(refresh, chemical @ b["mood"], m["mood"])
+    n, noise = draws(noise)
+    x = (drive + jnp.concatenate([fire, level]) @ b["inputs"] + mood + b["bias"] + b["hold"] * fire
+         - b["fatigue"] * (m["tired"] - 0.5))
+    tired = m["tired"] + b["rest"] * (fire - m["tired"])
+    level = (level + b["rate"] * x) * b["decay"] + b["jitter"] * n
+    pull = b["muscle_bias"] + fire @ b["muscle"]
+    muscle = m["muscle"] + DT / MUSCLE_TAU * (jnp.clip(pull, 0.0, 1.0) - m["muscle"])
+    work = (fire - 0.5) @ b["organ"]
+    organ = m["organ"] + DT / 0.3 * (release(2.0 * (work + b["organ_bias"])) - m["organ"])
+    return dict(level=level, tired=tired, muscle=muscle, organ=organ, chemical=chemical, mood=mood), noise
+
+
+def pull(muscle):
+    """`Mind::pull`: dorsal minus ventral at each joint, and their mean."""
+    i = np.arange(JOINTS)
+    dorsal = 0.5 * (muscle[i] + muscle[24 + i])
+    ventral = jnp.concatenate([0.5 * (muscle[48 + i[:23]] + muscle[71 + i[:23]]), muscle[94:95]])
+    return dorsal - ventral, 0.5 * (dorsal + ventral)
