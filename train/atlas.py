@@ -2,10 +2,11 @@
 
     target/release/settle models/worm.json > runs/worm.settled.json
     uv run python atlas.py score runs/worm.settled.json
-    uv run python atlas.py train runs/worm.settled.json by_class runs/worm-by_class.json 300 0.02
+    uv run python atlas.py train runs/worm.settled.json by_class runs/worm-by_class.json 300 0.02 0
 
 `settle` (train/settle) gives the genes, their limits and the senses the held worm has, the same as `atlas.rs`.
 """
+import functools
 import json
 import pickle
 import subprocess
@@ -65,6 +66,7 @@ def moved(d, before, after):
         print(f"  {n:11} {e - s:5} genes  mean {dg.mean():.4f}  rms {np.sqrt((dg * dg).mean()):.4f}  max {dg.max():.3f}")
 
 
+@functools.cache
 def loss_of(way, cols, lanes):
     ia, ja = np.nonzero(ANSWERS & TRAIN[way])
     iz, jz = np.nonzero(SILENT & TRAIN[way])
@@ -82,6 +84,14 @@ def loss_of(way, cols, lanes):
     return jax.jit(jax.value_and_grad(loss)), pool
 
 
+def atlas_loss(senses, rng, way="by_class", cols=32, lanes=8):
+    """Genes in, the ranking loss on `way`'s train half and its slope along the genes out. Each call pokes `cols`
+    train side neurons drawn from `rng`, over `lanes` lanes, holding the worm at `senses`."""
+    step, pool = loss_of(way, cols, lanes)
+    senses = jnp.asarray(senses, jnp.float32)
+    return lambda genes: step(jnp.asarray(genes, jnp.float32), senses, jnp.asarray(rng.choice(pool, cols, replace=False)))
+
+
 def settle(d, genes, out):
     """The senses `atlas.rs` would hold these genes at, from `train/settle`."""
     write(d, genes, out)
@@ -89,9 +99,10 @@ def settle(d, genes, out):
     return jnp.asarray(json.loads(got)["senses"], jnp.float32)
 
 
-def train(path, way, out, steps, cols=32, lanes=8, rate=0.02, every=25):
+def train(path, way, out, steps, rate, pull, every=25):
+    """Adam on the atlas loss. `pull` draws each gene back toward where it started, by `rate * pull` of the way each
+    step, so genes settle within about 1 / `pull` of the start."""
     d, start, lo, hi = read(path)
-    step, pool = loss_of(way, cols, lanes)
     opt = optax.adam(rate)
     keep = Path(out).with_suffix(".ckpt")
     if keep.exists():
@@ -105,17 +116,19 @@ def train(path, way, out, steps, cols=32, lanes=8, rate=0.02, every=25):
         score = table(full(start, senses))
         show("step 0", score)
         best = (score[f"{way} train"], start)
+    step = atlas_loss(senses, rng, way)
     for k in range(k0 + 1, steps + 1):
-        t = time.time()
-        picked = jnp.asarray(rng.choice(pool, cols, replace=False))
-        v, grad = step(g, senses, picked)
+        t, cpu = time.time(), time.process_time()
+        v, grad = step(g)
         assert np.isfinite(float(v)) and bool(jnp.isfinite(grad).all()), "loss or slope went non finite"
         up, state = opt.update(grad, state, g)
-        g = jnp.clip(optax.apply_updates(g, up), lo, hi)
-        print(f"step {k} loss {float(v):.4f} {time.time() - t:.1f}s", flush=True)
+        g = optax.apply_updates(g, up)
+        g = jnp.clip(g - rate * pull * (g - start), lo, hi)
+        print(f"step {k} loss {float(v):.4f} {time.time() - t:.1f}s {time.process_time() - cpu:.1f}s cpu", flush=True)
         if k % every == 0:
             now = np.asarray(g)
             senses = settle(d, now, out + ".now")
+            step = atlas_loss(senses, rng, way)
             score = table(full(now, senses))
             show(f"step {k}", score)
             if score[f"{way} train"] > best[0]:
@@ -143,4 +156,4 @@ if __name__ == "__main__":
         d, before, _, _ = read(sys.argv[2])
         moved(d, before, read(sys.argv[3])[1])
     elif sys.argv[1] == "train":
-        train(sys.argv[2], sys.argv[3], sys.argv[4], int(sys.argv[5]), rate=float(sys.argv[6]))
+        train(sys.argv[2], sys.argv[3], sys.argv[4], int(sys.argv[5]), float(sys.argv[6]), float(sys.argv[7]))
