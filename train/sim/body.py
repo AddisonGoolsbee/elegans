@@ -140,8 +140,6 @@ def sweep(c, s, drag, hold, torque, grip, push):
 # The balance is a symmetric linear system H z = g in the head velocity and the spins: link middles move by J z,
 # drag pushes back by D J z, joints resist bending. So its slope is one more sweep, on the load whose answer is
 # the incoming slope, and the slope of ybar . (g - H z) with ybar and z held.
-
-
 def _spread(c, s, fx, fy):
     """J transposed: forces on link middles to the head and to each spin."""
     return jnp.stack([fx.sum(0), fy.sum(0)]), s * (HALF * fx + LINK * _behind(fx)) - c * (HALF * fy + LINK * _behind(fy))
@@ -194,6 +192,7 @@ def _balance_bwd(res, d):
     c, s, drag, hold, torque, grip, push, spin, v = res
     torque_d, push_d = _load(c, s, d[1], d[0])
     spin_d, v_d = sweep(c, s, drag, hold, torque_d, grip, push_d)
+
     def held(*x):
         gv, gs = _unbalance(*x, spin, v)
         return (gv * v_d).sum() + (gs * spin_d).sum()
