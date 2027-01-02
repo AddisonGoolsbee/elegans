@@ -9,6 +9,7 @@ use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
 use std::path::Path;
+use std::time::Duration;
 
 type Sections = BTreeMap<String, Vec<f32>>;
 
@@ -249,7 +250,8 @@ pub fn learn(a: &Anatomy, mut from: Genome, plan: &Course, out: &Path) -> Genome
     let mut push = 0.0;
     let worth = |s: &Score| s.total(1.0) + if plan.cells > 0.0 { WORTH * s.cells } else { 0.0 };
 
-    let mut saved = clock.elapsed();
+    // Grading takes at most a tenth of the time, however busy the computer is.
+    let (mut saved, mut took) = (clock.elapsed(), Duration::ZERO);
     let picked = |genes: &[f32]| PICKED_ON.map(|p| exam(a, genes, p).grade()).iter().sum::<f32>() / PICKED_ON.len() as f32;
     let mut best = picked(&from.genes);
     let (mut top, mut since) = (from.genes.clone(), 0);
@@ -307,12 +309,14 @@ pub fn learn(a: &Anatomy, mut from: Genome, plan: &Course, out: &Path) -> Genome
         }
         from.genes.iter_mut().zip(&at).for_each(|(m, x)| *m += BLEND * (x - *m));
         from.generation += 1;
-        if (clock.elapsed() - saved).as_secs() >= 45 || g == plan.gens {
-            saved = clock.elapsed();
+        if clock.elapsed() - saved >= (9 * took).max(Duration::from_secs(45)) || g == plan.gens {
+            let began = clock.elapsed();
             let s = report(a, &mut from, plan.lesson, plan.seconds, clock, out);
             good = good.max(s.total(1.0));
             let total = worth(&s);
             let grade = picked(&from.genes);
+            saved = clock.elapsed();
+            took = saved - began;
             println!("grade {grade:.1}, push on neurons {push:.2}");
             if grade > best {
                 (best, since) = (grade, 0);

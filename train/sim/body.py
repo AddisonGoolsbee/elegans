@@ -55,51 +55,61 @@ def touch_self(front, angle, across, dt):
     return jnp.where(curled, _SPREAD.T @ (push[:, None] * d), 0.0)
 
 
-def balance(c, s, drag, hold, torque, grip, push):
-    """Link spins and head velocity at which all forces cancel. See `balance` in body.rs."""
-    m = [0.0] * 6
-    f = [0.0] * 3
-    rule = [None] * JOINTS
-    a, n = LINK * drag[0], LINK * drag[1]
-    for i in reversed(range(LINKS)):
-        if i < JOINTS:
-            xx, xy, yy, xw, yw, ww = m
-            inv = 1.0 / (hold[i] + ww)
-            rx, ry, rw, rt = xw * inv, yw * inv, ww * inv, (torque[i] - f[2]) * inv
-            rule[i] = (rx, ry, rw, rt)
-            xx, xy, yy = xx - xw * rx, xy - xw * ry, yy - yw * ry
-            fx, fy, fw = f[0] + xw * rt, f[1] + yw * rt, f[2] + ww * rt
-            xw, yw, ww = hold[i] * rx, hold[i] * ry, hold[i] * rw
-            nx, ny = -LINK * s[i], LINK * c[i]
-            gx, gy = xx * nx + xy * ny, xy * nx + yy * ny
-            m = [xx, xy, yy, xw - gx, yw - gy, nx * (gx - 2.0 * xw) + ny * (gy - 2.0 * yw) + ww]
-            f = [fx, fy, -nx * fx - ny * fy + fw]
-        ci, si = c[i], s[i]
-        xx = n - (n - a) * ci * ci + grip[0][i]
-        xy = -(n - a) * ci * si + grip[1][i]
-        yy = n - (n - a) * si * si + grip[2][i]
-        nx, ny = -HALF * si, HALF * ci
-        gx, gy = xx * nx + xy * ny, xy * nx + yy * ny
-        px, py = push[i, 0], push[i, 1]
-        m = [m[0] + xx, m[1] + xy, m[2] + yy, m[3] - gx, m[4] - gy, m[5] + nx * gx + ny * gy + n * LINK * LINK / 12.0]
-        f = [f[0] + px, f[1] + py, f[2] - (nx * px + ny * py)]
+def _link(m, f, i, c, s, a, n, grip, push):
+    ci, si = c[i], s[i]
+    xx = n - (n - a) * ci * ci + grip[0][i]
+    xy = -(n - a) * ci * si + grip[1][i]
+    yy = n - (n - a) * si * si + grip[2][i]
+    nx, ny = -HALF * si, HALF * ci
+    gx, gy = xx * nx + xy * ny, xy * nx + yy * ny
+    px, py = push[i, 0], push[i, 1]
+    m = (m[0] + xx, m[1] + xy, m[2] + yy, m[3] - gx, m[4] - gy, m[5] + nx * gx + ny * gy + n * LINK * LINK / 12.0)
+    return m, (f[0] + px, f[1] + py, f[2] - (nx * px + ny * py))
 
+
+def balance(c, s, drag, hold, torque, grip, push):
+    """Link spins and head velocity at which all forces cancel. See `balance` in body.rs. The sweeps are scans,
+    which compile far faster than unrolled loops."""
+    a, n = LINK * drag[0], LINK * drag[1]
+    zero = jnp.zeros(())
+    m, f = _link((zero,) * 6, (zero,) * 3, LINKS - 1, c, s, a, n, grip, push)
+
+    def joint(carry, i):
+        m, f = carry
+        xx, xy, yy, xw, yw, ww = m
+        inv = 1.0 / (hold[i] + ww)
+        rule = (xw * inv, yw * inv, ww * inv, (torque[i] - f[2]) * inv)
+        rx, ry, rw, rt = rule
+        xx, xy, yy = xx - xw * rx, xy - xw * ry, yy - yw * ry
+        fx, fy, fw = f[0] + xw * rt, f[1] + yw * rt, f[2] + ww * rt
+        xw, yw, ww = hold[i] * rx, hold[i] * ry, hold[i] * rw
+        nx, ny = -LINK * s[i], LINK * c[i]
+        gx, gy = xx * nx + xy * ny, xy * nx + yy * ny
+        m = (xx, xy, yy, xw - gx, yw - gy, nx * (gx - 2.0 * xw) + ny * (gy - 2.0 * yw) + ww)
+        f = (fx, fy, -nx * fx - ny * fy + fw)
+        return _link(m, f, i, c, s, a, n, grip, push), jnp.stack(rule)
+
+    (m, f), rule = jax.lax.scan(joint, (m, f), jnp.arange(JOINTS), reverse=True)
     xx, xy, yy, xw, yw, ww = m
     inv = 1.0 / xx
     hy, hw = xy * inv, xw * inv
     yy, yw, ww = yy - xy * hy, yw - xy * hw, ww - xw * hw
     fy, fw = f[1] - hy * f[0], f[2] - hw * f[0]
     jw = yw / yy
-    spin = [(fw - jw * fy) / (ww - yw * jw)]
-    vy = (fy - yw * spin[0]) / yy
-    vx = inv * (f[0] - xy * vy - xw * spin[0])
-    ux, uy = vx, vy
-    for i in range(JOINTS):
-        r, w = rule[i], spin[i]
+    first = (fw - jw * fy) / (ww - yw * jw)
+    vy = (fy - yw * first) / yy
+    vx = inv * (f[0] - xy * vy - xw * first)
+
+    def down(carry, i):
+        ux, uy, w = carry
+        r = rule[i]
         ux = ux + LINK * w * s[i]
         uy = uy - LINK * w * c[i]
-        spin.append(w - (r[0] * ux + r[1] * uy + r[2] * w + r[3]))
-    return jnp.stack(spin), jnp.stack([vx, vy])
+        w = w - (r[0] * ux + r[1] * uy + r[2] * w + r[3])
+        return (ux, uy, w), w
+
+    rest = jax.lax.scan(down, (vx, vy, first), jnp.arange(JOINTS))[1]
+    return jnp.concatenate([first[None], rest]), jnp.stack([vx, vy])
 
 
 def step(b, pull, tension, drag, wall, dt, touch_given=True):

@@ -1,0 +1,21 @@
+[package]
+name = "engine"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+name = "engine"
+crate-type = ["cdylib"]
+
+[dependencies]
+elegans = { path = "../.." }
+numpy = "0.30"
+pyo3 = { version = "0.30", features = ["extension-module"] }
+rayon = "1"
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+
+[workspace]
