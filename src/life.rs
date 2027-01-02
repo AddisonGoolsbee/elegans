@@ -589,8 +589,8 @@ fn cells_off(sum: &[[f64; MOVES]; KNOWN.len()], share: [f32; MOVES]) -> [(f32, [
 
 /// What each worm is asked to do in each window so far.
 #[derive(Default)]
-struct Asks {
-    way: Vec<[Option<Way>; LANES]>,
+pub struct Asks {
+    pub way: Vec<[Option<Way>; LANES]>,
     /// Whether it should turn sharply: it has just backed up, and its tail is clear.
     sharp: Vec<[bool; LANES]>,
     /// Whether its tail was just touched.
@@ -600,7 +600,7 @@ struct Asks {
 
 impl Asks {
     /// Adds the next window, from where the worms are as it starts.
-    fn next(&mut self, set: &Setup, center: &[Lanes; 2]) {
+    pub fn next(&mut self, set: &Setup, center: &[Lanes; 2]) {
         let i = self.way.len();
         let b = &set.dish.salt[0];
         self.far.push(std::array::from_fn(|l| (center[0][l] - b.x[l]).hypot(center[1][l] - b.y[l])));
@@ -649,7 +649,7 @@ impl Asks {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum Way {
+pub enum Way {
     Ahead,
     Back,
 }
