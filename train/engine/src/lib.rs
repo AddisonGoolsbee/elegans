@@ -245,6 +245,8 @@ fn scale<'py>(py: Python<'py>) -> Bound<'py, PyArray1<f32>> {
 
 #[pymodule]
 fn engine(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    // `study` built here overflows rayon's usual 2 MB stacks, and dies of it with a stray signal.
+    rayon::ThreadPoolBuilder::new().stack_size(64 << 20).build_global().map_err(|e| PyValueError::new_err(e.to_string()))?;
     m.add_class::<Life>()?;
     m.add_function(wrap_pyfunction!(study, m)?)?;
     m.add_function(wrap_pyfunction!(score, m)?)?;
