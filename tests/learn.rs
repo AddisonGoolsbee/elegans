@@ -2,7 +2,7 @@ use rayon::prelude::*;
 use worm::brain::Anatomy;
 use worm::evolve::Genome;
 use worm::life::learn::{Aim, study};
-use worm::life::{Score, TERMS, live_while, setup};
+use worm::life::{Done, Score, TERMS, live_while, setup};
 use worm::rng::Mt;
 
 const SECONDS: f32 = 14.0;
@@ -19,7 +19,7 @@ fn slopes_match_small_changes() {
     // Touches on the tail only come in odd ones.
     let now = a.compile(&g);
     let full = |seed: &u32| {
-        let asks = live_while(&now, &setup(*seed), SECONDS, &mut vec![]).values();
+        let asks = live_while(&now, &setup(*seed), SECONDS, &mut Done::default()).values();
         Score::names().iter().zip(asks).all(|(name, x)| !["back", "turn", "heed"].contains(name) || x != 0.0 || *name == "heed" && seed % 2 == 0)
     };
     for first in [1, 2] {
@@ -35,6 +35,14 @@ fn slopes_match_small_changes() {
             assert!(misses[1] < 0.035, "{name}: {misses:?}");
         }
     }
+    // Batches with repellent lying on the plate.
+    let batches: Vec<u32> = (2..60).step_by(3).take(5).collect();
+    for name in ["clean", "steer", "shape"] {
+        let mut misses: Vec<f32> = batches.par_iter().map(|&b| miss(&a, &g, b, name)).collect();
+        misses.sort_by(f32::total_cmp);
+        println!("{name} misses by {misses:.3?} in {batches:?}");
+        assert!(misses[1] < 0.035, "{name}: {misses:?}");
+    }
 }
 
 /// How far the slopes of one skill are from what small changes to the genes do, as a share of it. The median over
@@ -45,7 +53,7 @@ fn miss(a: &Anatomy, g: &[f32], batch: u32, name: &str) -> f32 {
     let price: [f32; TERMS] = std::array::from_fn(|i| if i == term { 1.0 } else { 0.0 });
     let slopes = study(a, g, &set, SECONDS, &Aim { price, keep: 1.0 }).0;
     let slope: Vec<f32> = slopes.iter().map(|s| s.iter().sum()).collect();
-    let mut done = vec![];
+    let mut done = Done::default();
     live_while(&a.compile(g), &set, SECONDS, &mut done);
     let (mut off, mut size) = (vec![], 0.0f32);
     for seed in 0..12 {

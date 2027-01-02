@@ -97,19 +97,22 @@ pub fn study(a: &Anatomy, genes: &[f32], set: &Setup, seconds: f32, aim: &Aim) -
     let mut d = set.dish.clone();
     let mut w = set.hatch();
     let steps = (seconds / DT) as usize;
+    let mut fallen = vec![];
     let mut shots = Vec::with_capacity(steps + 1);
     shots.push(Shot::of(&w));
     for k in 0..steps {
         d.drip = set.drip(k);
         d.salt_base = set.salt(k);
         w.poke = set.touch(k);
+        set.rain(k, &w.body.head, &w.body.center, &mut fallen);
+        set.puddles(k, &fallen, &mut d);
         w.step(b, &d);
         shots.push(Shot::of(&w));
     }
     let far = shots.iter().flat_map(|s| (0..LANES).map(|l| s.center[0][l].hypot(s.center[1][l]))).fold(0.0, f32::max);
     assert!(far < d.wall - 1.0, "slopes know nothing of the wall");
     let mut slopes = Slopes::new(b);
-    rewind(b, &shots, set, aim, &mut slopes);
+    rewind(b, &shots, &fallen, set, aim, &mut slopes);
     (a.gene_slopes(genes, b, &slopes), Worn::of(&w.mind))
 }
 
@@ -119,14 +122,14 @@ struct Rest {
     oxygen_was: Lanes,
 }
 
-fn rewind(b: &Brain, shots: &[Shot], set: &Setup, aim: &Aim, slopes: &mut Slopes<LANES>) {
+fn rewind(b: &Brain, shots: &[Shot], fallen: &Fallen, set: &Setup, aim: &Aim, slopes: &mut Slopes<LANES>) {
     let steps = shots.len() - 1;
     let span = scored(steps);
     let n = span.len() as f32;
     let z = [0.0f32; LANES];
     let mut d = set.dish.clone();
     let stiff = joint_stiffness();
-    let [shape, straight, salt, steer, back, joints, turn, heed, quiet, _, cells] = aim.price;
+    let [shape, straight, salt, steer, back, joints, turn, heed, quiet, clean, _, cells] = aim.price;
     let feelers = b.touch_cells();
 
     let mut asks = Asks::default();
@@ -225,6 +228,7 @@ fn rewind(b: &Brain, shots: &[Shot], set: &Setup, aim: &Aim, slopes: &mut Slopes
     for k in (0..steps).rev() {
         let (was, now) = (&shots[k], &shots[k + 1]);
         d.salt_base = set.salt(k);
+        set.puddles(k, fallen, &mut d);
         let mut bend = [z; JOINTS];
         if span.contains(&k) {
             let at = k - span.start;
@@ -269,7 +273,7 @@ fn rewind(b: &Brain, shots: &[Shot], set: &Setup, aim: &Aim, slopes: &mut Slopes
                 if at % WINDOW == edge {
                     let i = at / WINDOW;
                     let (start, end) = (&shots[span.start + i * WINDOW + 1].center, &shots[span.start + (i + 1) * WINDOW].center);
-                    for l in (0..LANES).filter(|&l| asks.sharp[i][l] && set.darts(l)) {
+                    for l in (0..LANES).filter(|&l| asks.sharp[i][l] && set.darts(l) && !set.bolts(l)) {
                         for a in 0..2 {
                             let pull = 2.0 * turn * STAY * (end[a][l] - start[a][l]) / (ROOM * ROOM) / asks.turned();
                             body.center[a][l] += sign * pull;
@@ -306,6 +310,15 @@ fn rewind(b: &Brain, shots: &[Shot], set: &Setup, aim: &Aim, slopes: &mut Slopes
                     body.center[1][l] += on_goal / set.start[l] * dy / r;
                 }
             }
+        }
+        if span.contains(&k) {
+            let price = clean / n / set.littered().count().max(1) as f32;
+            let mut head = [z; 2];
+            for l in set.littered() {
+                let (_, by) = bitter(&d, now.head[0][l], now.head[1][l], l);
+                (0..2).for_each(|a| head[a][l] = -price * by[a]);
+            }
+            hang(now, &head, &[z; 2], &mut body);
         }
         unbend(&bend, &mut body.angle);
         let (pull, tension) = body::back(&was.pose(), &now.pose(), &now.tension, &d.drag, &stiff, DT, &mut body, &z);
@@ -357,9 +370,36 @@ fn fade(keep: f32, mind: &mut Want<LANES>, body: &mut body::Want<LANES>) {
     }
 }
 
+/// Repellent at a spot, and its slope.
+fn bitter(d: &Dish<LANES, DROPS>, x: f32, y: f32, l: usize) -> (f32, [f32; 2]) {
+    d.repellent.iter().fold((0.0, [0.0; 2]), |(sum, by), r| {
+        let (dx, dy) = (x - r.x[l], y - r.y[l]);
+        let level = r.peak[l] * (-(dx * dx + dy * dy) * r.tight[l]).exp();
+        let g = -2.0 * r.tight[l] * level;
+        (sum + level, [by[0] + g * dx, by[1] + g * dy])
+    })
+}
+
+/// Passes on what the head and the tail want. The head hangs off the center, and the tail off the head.
+fn hang(at: &Shot, head: &[Lanes; 2], tail: &[Lanes; 2], body: &mut body::Want<LANES>) {
+    for i in 0..LINKS {
+        let arm = LINK / LINKS as f32 * ((LINKS - i) as f32 - 0.5);
+        for l in 0..LANES {
+            let (nx, ny) = (-at.sin[i][l], at.cos[i][l]);
+            let (gx, gy) = (head[0][l] + tail[0][l], head[1][l] + tail[1][l]);
+            body.angle[i][l] += arm * (gx * nx + gy * ny) - LINK * (tail[0][l] * nx + tail[1][l] * ny);
+        }
+    }
+    for a in 0..2 {
+        for l in 0..LANES {
+            body.center[a][l] += head[a][l] + tail[a][l];
+        }
+    }
+}
+
 /// `Worm::sense` run backwards. Hunger is taken as given.
 fn sense_back(
-    b: &Brain, was: &Shot, d: &Dish<LANES, 1>, want: &[Lanes; SENSES], rest: &mut Rest, body: &mut body::Want<LANES>,
+    b: &Brain, was: &Shot, d: &Dish<LANES, DROPS>, want: &[Lanes; SENSES], rest: &mut Rest, body: &mut body::Want<LANES>,
     mind: &mut Want<LANES>, slopes: &mut Slopes<LANES>,
 ) {
     let [x, y] = &was.head;
@@ -372,9 +412,9 @@ fn sense_back(
     }
     let now = [d.salt_at(x, y), d.odor_at(x, y), d.warmth_at(x, y)];
     let food = d.food_at(x, y);
-    let oxygen = Dish::<LANES, 1>::oxygen(&food);
+    let oxygen = Dish::<LANES, DROPS>::oxygen(&food);
     let (mut head, mut tail) = ([[0.0f32; LANES]; 2], [[0.0f32; LANES]; 2]);
-    let (salt, lawn, bad) = (&d.salt[0], &d.lawn[0], &d.repellent[0]);
+    let (salt, lawn) = (&d.salt[0], &d.lawn[0]);
     for l in 0..LANES {
         let got = |s: Sense, raw: f32| if raw.abs() < 1.0 { want[s as usize][l] } else { 0.0 };
         let mut field = [0.0f32; 3];
@@ -436,29 +476,15 @@ fn sense_back(
         for (sense, px, py, out) in
             [(Sense::Repellent, x[l], y[l], &mut head), (Sense::TailRepellent, tx[l], ty[l], &mut tail)]
         {
-            let (dx, dy) = (px - bad.x[l], py - bad.y[l]);
-            let level = bad.peak[l] * (-(dx * dx + dy * dy) * bad.tight[l]).exp();
-            let g = -2.0 * bad.tight[l] * level * got(sense, level);
-            out[0][l] += g * dx;
-            out[1][l] += g * dy;
+            let (level, by) = bitter(d, px, py, l);
+            let g = got(sense, level);
+            out[0][l] += g * by[0];
+            out[1][l] += g * by[1];
         }
         let bend = (was.angle[0][l] - was.angle[LINKS - 1][l]) / LINK / 100.0;
         let g = got(Sense::Stretch, bend) / LINK / 100.0;
         body.angle[0][l] += g;
         body.angle[LINKS - 1][l] -= g;
     }
-    // The head hangs off the center, and the tail off the head.
-    for i in 0..LINKS {
-        let arm = LINK / LINKS as f32 * ((LINKS - i) as f32 - 0.5);
-        for l in 0..LANES {
-            let (nx, ny) = (-was.sin[i][l], was.cos[i][l]);
-            let (gx, gy) = (head[0][l] + tail[0][l], head[1][l] + tail[1][l]);
-            body.angle[i][l] += arm * (gx * nx + gy * ny) - LINK * (tail[0][l] * nx + tail[1][l] * ny);
-        }
-    }
-    for a in 0..2 {
-        for l in 0..LANES {
-            body.center[a][l] += head[a][l] + tail[a][l];
-        }
-    }
+    hang(was, &head, &tail, body);
 }

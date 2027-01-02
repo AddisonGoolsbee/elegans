@@ -2,7 +2,7 @@
 //! away from repellent. Each other skill comes back once the ones before it hold up.
 use crate::body::{AGAR, JOINTS, LINKS, WATER};
 use crate::brain::{Brain, DT, Mind, NEURONS, POOLS};
-use crate::dish::{Dish, PLATE};
+use crate::dish::{Dish, PLATE, SOAK};
 use crate::lanes::{F, release};
 use crate::rng::Mt;
 use crate::worm::Worm;
@@ -38,16 +38,20 @@ pub enum Task {
     Front,
     /// Touches on the back half while it crawls. Real worms speed up.
     Rear,
+    /// Drops of repellent landing on it or just ahead every few seconds, which stay on the plate as on the page.
+    Rain,
+    /// Salt with a patch of repellent in the way.
+    Behind,
 }
 
 impl Task {
     /// Whether something in the dish makes the worm back up on cue.
     fn flees(self) -> bool {
-        matches!(self, Task::Drop | Task::Tail | Task::Both | Task::Fade | Task::Front)
+        matches!(self, Task::Drop | Task::Tail | Task::Both | Task::Fade | Task::Front | Task::Rain)
     }
 
     fn seeks(self) -> bool {
-        matches!(self, Task::Salt | Task::Both)
+        matches!(self, Task::Salt | Task::Both | Task::Behind)
     }
 }
 
@@ -76,6 +80,7 @@ impl Lesson {
             Lesson::Gaits => [Bare, Bare, Bare, Drop, Drop, Drop, Tail, Tail],
             Lesson::Switch => [Bare, Bare, Drop, Drop, Drop, Drop, Tail, Tail],
             Lesson::Hold => [Bare, Salt, Salt, Salt, Drop, Drop, Drop, Tail],
+            Lesson::All if seed % 3 == 2 => [Rain, Rain, Rain, Rain, Rain, Behind, Behind, Behind],
             Lesson::Fore | Lesson::All if seed % 2 == 0 => [Bare, Salt, Salt, Fade, Both, Drop, Tail, Tail],
             Lesson::Fore => [Bare, Salt, Salt, Fade, Both, Front, Drop, Drop],
             Lesson::All => [Bare, Salt, Salt, Fade, Both, Front, Rear, Drop],
@@ -130,7 +135,7 @@ const STEER: f32 = 0.14;
 /// Closer to the salt than this there is nothing to steer for, mm.
 const THERE: f32 = 0.7;
 
-pub const TERMS: usize = 11;
+pub const TERMS: usize = 12;
 
 /// Means over the dishes each applies to.
 #[derive(Clone, Copy, Default, Debug)]
@@ -156,6 +161,8 @@ pub struct Score {
     pub heed: f32,
     /// 0 when the touch neurons rest in worms nothing touches, as real ones do, -1 or so when they always fire.
     pub quiet: f32,
+    /// Minus the repellent at its nose, on average, where it lies on the plate. 0 for staying clear of it.
+    pub clean: f32,
     /// Body lengths per second, headward. Not trained on. Real worms made 0.232.
     pub speed: f32,
     /// 0 when the `KNOWN` neurons fire as much each way as recorded ones do, negative otherwise. Only in the
@@ -165,21 +172,28 @@ pub struct Score {
 
 impl Score {
     pub fn total(&self, seeking: f32) -> f32 {
-        8.0 * self.shape + 8.0 * self.joints + 6.0 * self.turn + 6.0 * self.heed + 8.0 * self.quiet + 8.0 * self.back + self.straight + seeking * (self.salt + 4.0 * self.steer)
+        8.0 * self.shape + 8.0 * self.joints + 6.0 * self.turn + 6.0 * self.heed + 8.0 * self.quiet + 6.0 * self.clean + 8.0 * self.back + self.straight + seeking * (self.salt + 4.0 * self.steer)
     }
 
     pub fn names() -> [&'static str; TERMS] {
-        ["shape", "straight", "salt", "steer", "back", "joints", "turn", "heed", "quiet", "speed", "cells"]
+        ["shape", "straight", "salt", "steer", "back", "joints", "turn", "heed", "quiet", "clean", "speed", "cells"]
     }
 
     pub fn values(&self) -> [f32; TERMS] {
-        [self.shape, self.straight, self.salt, self.steer, self.back, self.joints, self.turn, self.heed, self.quiet, self.speed, self.cells]
+        [self.shape, self.straight, self.salt, self.steer, self.back, self.joints, self.turn, self.heed, self.quiet, self.clean, self.speed, self.cells]
     }
 
-    pub fn from_values([shape, straight, salt, steer, back, joints, turn, heed, quiet, speed, cells]: [f32; TERMS]) -> Self {
-        Self { shape, straight, salt, steer, back, joints, turn, heed, quiet, speed, cells }
+    pub fn from_values([shape, straight, salt, steer, back, joints, turn, heed, quiet, clean, speed, cells]: [f32; TERMS]) -> Self {
+        Self { shape, straight, salt, steer, back, joints, turn, heed, quiet, clean, speed, cells }
     }
 }
+
+/// Drops of repellent a plate holds. Later ones replace the oldest.
+pub const DROPS: usize = 8;
+/// How far ahead of the nose some drops land, mm.
+const NEARBY: f32 = 1.2;
+/// Closer than this to the repellent in its way, a worm may do as it likes, mm.
+const SKIRT: f32 = 1.6;
 
 /// What lingers in a brain from minutes before: tired neurons and slow chemicals. Worms that always start
 /// without it stop backing up after a few drops.
@@ -207,7 +221,7 @@ impl Worn {
 
 pub struct Setup {
     pub worn: Option<Worn>,
-    pub dish: Dish<LANES, 1>,
+    pub dish: Dish<LANES, DROPS>,
     pub heading: Lanes,
     pub start: Lanes,
     pub lesson: Lesson,
@@ -223,6 +237,8 @@ pub struct Setup {
     gap: [usize; LANES],
     /// Windows repellent stays on the nose for, if it stays and then goes.
     stays: [usize; LANES],
+    /// Whether each drop of a rain lands on the nose's side, one bit each.
+    ahead: [u32; LANES],
     /// Whether the repellent that falls on all of it stays on the plate, so it has to crawl out through it.
     soaks: [bool; LANES],
     /// Whether repellent falls on all of it at once, as strong on the tail as `tail` says next to the nose.
@@ -253,6 +269,7 @@ pub fn lesson(seed: u32, lesson: Lesson) -> Setup {
     let mut soaked = [false; LANES];
     let mut soaks = [false; LANES];
     let mut stays = [0; LANES];
+    let mut nose = [0; LANES];
     let mut gap = [lesson.backs().saturating_add(AFTER); LANES];
     for l in 0..PAIR {
         // Plates differ: wetter or drier, softer or firmer.
@@ -284,6 +301,7 @@ pub fn lesson(seed: u32, lesson: Lesson) -> Setup {
             Lesson::Fore | Lesson::All => (weak, drops.1, drops.2),
         };
         let task = lesson.tasks(seed)[l];
+        let (bits, often, across, wide) = (u(0.0, 65536.0) as u32, u(1.0, 5.0) as usize, u(0.35, 0.65), u(0.5, 0.75));
         let whole = matches!(lesson, Lesson::Fore | Lesson::All) && (task == Task::Tail && l == 6 || task == Task::Both && wet);
         for (l, side) in [(l, side), (l + PAIR, -side)] {
             dish.drag[0][l] *= grip;
@@ -312,6 +330,7 @@ pub fn lesson(seed: u32, lesson: Lesson) -> Setup {
                         drop[l].1 = drop[l].1.saturating_add(climb as usize).min(soon * WINDOW - CLEAR);
                     }
                 }
+                Task::Rain => (drop[l], nose[l], gap[l]) = ((0.0, 0, drops.2), bits, often),
                 Task::Front => drop[l] = (drops.0, touch, drops.2),
                 // The same drops that make other worms back up for a window or more, so only the touch
                 // tells it to stop.
@@ -332,6 +351,13 @@ pub fn lesson(seed: u32, lesson: Lesson) -> Setup {
                 // Some start at the salt, because the others have little life left to stay there once they find it.
                 let far = if home && task == Task::Salt && matches!(lesson, Lesson::Fore | Lesson::All) { near } else { far };
                 start[l] = far.max(STAYING);
+                let (far, side) = if task == Task::Behind { (far.max(4.0), 0.2 * side) } else { (far, side) };
+                start[l] = far.max(STAYING);
+                if task == Task::Behind {
+                    let r = &mut dish.repellent[0];
+                    (r.x[l], r.y[l]) = (across * far * (ahead + side).cos(), across * far * (ahead + side).sin());
+                    (r.peak[l], r.tight[l]) = (1.0, 0.5 / (wide * wide));
+                }
                 let b = &mut dish.salt[0];
                 b.x[l] = far * (ahead + side).cos();
                 b.y[l] = far * (ahead + side).sin();
@@ -341,7 +367,7 @@ pub fn lesson(seed: u32, lesson: Lesson) -> Setup {
             }
         }
     }
-    Setup { worn: None, dish, heading, start, lesson, drop, lead, rise, tail, gap, stays, soaks, soaked, jump, fade, seed }
+    Setup { worn: None, dish, heading, start, lesson, drop, lead, rise, tail, gap, stays, soaks, soaked, ahead: nose, jump, fade, seed }
 }
 
 /// Windows of crawling on after a drop, the first of them to change over.
@@ -364,7 +390,47 @@ fn puddle(since: f32) -> f32 {
     (-out * out / 0.98).exp()
 }
 
+/// Where each drop of a rain fell.
+pub type Fallen = Vec<(usize, [Lanes; 2])>;
+
 impl Setup {
+    /// Lands the drops due at a step next to the worms.
+    fn rain(&self, k: usize, heads: &[Lanes; 2], center: &[Lanes; 2], fallen: &mut Fallen) {
+        let Some(since) = (k + DELAY).checked_sub(SETTLE_STEPS).filter(|s| s % WINDOW == 0) else { return };
+        if self.lanes(Task::Rain).next().is_none() {
+            return;
+        }
+        let window = since / WINDOW;
+        let mut at = [[f32::INFINITY; LANES]; 2];
+        for l in self.lanes(Task::Rain).filter(|&l| window >= self.drop[l].2 && (window - self.drop[l].2) % self.gap[l] == 0) {
+            let (x, y) = (heads[0][l] - center[0][l], heads[1][l] - center[1][l]);
+            let on = if self.ahead[l] >> ((window - self.drop[l].2) / self.gap[l] % 16) & 1 == 1 { NEARBY / x.hypot(y) } else { -1.0 };
+            (at[0][l], at[1][l]) = (heads[0][l] + on * x, heads[1][l] + on * y);
+        }
+        fallen.push((k, at));
+    }
+
+    /// The repellent lying on the plate at a step.
+    fn puddles(&self, k: usize, fallen: &Fallen, d: &mut Dish<LANES, DROPS>) {
+        for l in self.lanes(Task::Rain) {
+            let landed = fallen.iter().rev().filter(|(at, p)| *at <= k && p[0][l].is_finite());
+            let mut spots = landed.take(DROPS);
+            for r in &mut d.repellent {
+                let Some((at, p)) = spots.next() else {
+                    r.peak[l] = 0.0;
+                    continue;
+                };
+                let wide = 0.49 + 2.0 * SOAK * (k - at) as f32 * DT;
+                (r.x[l], r.y[l], r.peak[l], r.tight[l]) = (p[0][l], p[1][l], 0.49 / wide, 0.5 / wide);
+            }
+        }
+    }
+
+    /// Dishes with repellent lying on the plate.
+    fn littered(&self) -> impl Iterator<Item = usize> + '_ {
+        (0..LANES).filter(|&l| matches!(self.task(l), Task::Rain | Task::Behind))
+    }
+
     fn hatch(&self) -> Worm<LANES> {
         let mut w = Worm::new([0.0; LANES], [0.0; LANES], self.heading, &self.dish, self.seed);
         if let Some(worn) = &self.worn {
@@ -415,13 +481,21 @@ impl Setup {
     /// Whether it should back up only briefly, with the turn right after.
     fn darts(&self, l: usize) -> bool {
         let brief = matches!(self.lesson, Lesson::Fore | Lesson::All) && self.drop[l].1 != usize::MAX && self.stays[l] == 0;
-        matches!(self.task(l), Task::Fade | Task::Front | Task::Salt) || self.soaked[l] || brief && matches!(self.task(l), Task::Drop | Task::Both)
+        matches!(self.task(l), Task::Fade | Task::Front | Task::Salt | Task::Rain) || self.soaked[l] || brief && matches!(self.task(l), Task::Drop | Task::Both)
+    }
+
+    /// Whether any turn will do, and any way out, because more repellent may lie wherever it goes.
+    fn bolts(&self, l: usize) -> bool {
+        self.task(l) == Task::Rain
     }
 
     /// How far the turn after backing up falls short of leaving what it met behind, as a share of a sharp turn,
     /// and the slope of its square. Any turn away will do, since real ones vary widely. After a gentle touch real
     /// worms mostly go on the way they were heading. A worm already turning toward its back may finish that way.
     fn off_turn(&self, l: usize, turned: f32) -> (f32, f32) {
+        if self.bolts(l) {
+            return (0.0, 0.0);
+        }
         let want = match self.task(l) {
             Task::Front => 0.0,
             _ if turned > OVER => turned.clamp(AWAY[0], AWAY[1]),
@@ -556,7 +630,7 @@ fn doing(set: &Setup, speed: f32, l: usize) -> Option<usize> {
     }
     Some(match set.task(l) {
         _ if speed > 0.0 => 0,
-        Task::Drop | Task::Tail | Task::Both => 1,
+        Task::Drop | Task::Tail | Task::Both | Task::Rain | Task::Behind => 1,
         Task::Fade => 2,
         Task::Front => 3,
         Task::Bare | Task::Salt | Task::Rear => 4,
@@ -617,7 +691,9 @@ impl Asks {
         self.heed.push(std::array::from_fn(|l| {
             set.task(l) == Task::Rear && cue[l].is_none()
         }));
-        let way = std::array::from_fn(|l| if cue[l] == Some(Way::Ahead) && (back[l] || set.task(l) == Task::Both && free(l)) { None } else { cue[l] });
+        let bad = &set.dish.repellent[0];
+        let blocked = |l: usize| set.task(l) == Task::Behind && (center[0][l] - bad.x[l]).hypot(center[1][l] - bad.y[l]) < SKIRT;
+        let way = std::array::from_fn(|l| if cue[l] == Some(Way::Ahead) && (back[l] || blocked(l) || matches!(set.task(l), Task::Both | Task::Behind) && free(l)) { None } else { cue[l] });
         self.way.push(way);
     }
 
@@ -862,15 +938,19 @@ pub(crate) fn scored(steps: usize) -> std::ops::Range<usize> {
 }
 
 pub fn live(b: &Brain, set: &Setup, seconds: f32) -> Score {
-    live_while(b, set, seconds, &mut vec![])
+    live_while(b, set, seconds, &mut Done::default())
 }
 
-/// What each worm was doing at each step.
-pub type Done = Vec<[Option<usize>; LANES]>;
+/// What each worm was doing at each step, and where drops fell.
+#[derive(Clone, Default)]
+pub struct Done {
+    doing: Vec<[Option<usize>; LANES]>,
+    fallen: Fallen,
+}
 
 /// Goes by `done` if there is any, and fills it in if not. Slopes take what a worm was doing as given.
 pub fn live_while(b: &Brain, set: &Setup, seconds: f32, done: &mut Done) -> Score {
-    let given = !done.is_empty();
+    let given = !done.doing.is_empty();
     let mut d = set.dish.clone();
     let mut w = set.hatch();
     let steps = (seconds / DT) as usize;
@@ -893,8 +973,14 @@ pub fn live_while(b: &Brain, set: &Setup, seconds: f32, done: &mut Done) -> Scor
         d.drip = set.drip(k);
         d.salt_base = set.salt(k);
         w.poke = set.touch(k);
+        if !given {
+            set.rain(k, &w.body.head, &w.body.center, &mut done.fallen);
+        }
+        set.puddles(k, &done.fallen, &mut d);
         w.step(b, &d);
         if span.contains(&k) {
+            let met = d.repellent_at(&w.body.head[0], &w.body.head[1]);
+            out.clean -= set.littered().map(|l| met[l]).sum::<f32>() / n / set.littered().count().max(1) as f32;
             let at = k - span.start;
             let i = at / WINDOW;
             if at % WINDOW == 0 {
@@ -917,7 +1003,7 @@ pub fn live_while(b: &Brain, set: &Setup, seconds: f32, done: &mut Done) -> Scor
                 let turned: Lanes = std::array::from_fn(|l| facing(&w.body.angle, l) - plan[l].1);
                 for l in (0..LANES).filter(|&l| asks.sharp[i][l]) {
                     out.turn -= set.off_turn(l, turned[l]).0.powi(2);
-                    if set.darts(l) {
+                    if set.darts(l) && !set.bolts(l) {
                         let moved: f32 = (0..2).map(|a| (w.body.center[a][l] - was[a][l]).powi(2)).sum();
                         out.turn -= STAY * moved / (ROOM * ROOM);
                     }
@@ -939,10 +1025,10 @@ pub fn live_while(b: &Brain, set: &Setup, seconds: f32, done: &mut Done) -> Scor
                 noisy += set.untouched().map(|l| unrest(w.mind.level[i][l]).0 as f64).sum::<f64>();
             }
             if !given {
-                done.push(std::array::from_fn(|l| doing(set, w.body.speed[l], l)));
+                done.doing.push(std::array::from_fn(|l| doing(set, w.body.speed[l], l)));
             }
             for l in 0..LANES {
-                if let Some(m) = done[at][l] {
+                if let Some(m) = done.doing[at][l] {
                     moved[m] += 1.0;
                     for (sum, cells) in fired.iter_mut().zip(&b.known) {
                         sum[m] += cells.iter().map(|&i| release(w.mind.level[i][l]) as f64).sum::<f64>() / cells.len() as f64;
