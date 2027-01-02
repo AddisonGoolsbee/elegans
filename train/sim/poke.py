@@ -33,6 +33,16 @@ def picks(x, answers, silent):
     return (rank[: len(a)].sum() - len(a) * (len(a) + 1) / 2) / (len(a) * len(z))
 
 
+def run(step, carry, ks, chunk=50):
+    """`lax.scan` over steps `ks` whose reverse pass keeps only every chunk-th state and runs the rest again."""
+
+    @jax.checkpoint
+    def part(c, ks):
+        return jax.lax.scan(step, c, ks)[0], None
+
+    return jax.lax.scan(part, carry, ks.reshape(-1, chunk))[0]
+
+
 def settle(b, senses, noise):
     """One lane from a fresh mind through the quiet first 20 s."""
     still = jnp.zeros(JOINTS)
@@ -41,7 +51,7 @@ def settle(b, senses, noise):
         m, n = c
         return brain.mind_step(b, m, senses, still, k, n), None
 
-    return jax.lax.scan(step, (brain.mind_start(), noise), jnp.arange(WARM))[0]
+    return run(step, (brain.mind_start(), noise), jnp.arange(WARM))
 
 
 def follow(b, senses, m, n, push):
@@ -57,7 +67,7 @@ def follow(b, senses, m, n, push):
         return (m, n, total + fire / SPAN, sq + fire * fire / SPAN), None
 
     zero = jnp.zeros(NEURONS)
-    return jax.lax.scan(step, (m, n, zero, zero), jnp.arange(WARM, WARM + SPAN))[0][2:]
+    return run(step, (m, n, zero, zero), jnp.arange(WARM, WARM + SPAN))[2:]
 
 
 def respond(genes, a, senses, poked, lanes=16):
@@ -68,7 +78,8 @@ def respond(genes, a, senses, poked, lanes=16):
     m, n = jax.vmap(lambda n: settle(b, senses, n))(noise)
     lane = lambda push: jax.vmap(lambda m, n: follow(b, senses, m, n, push))(m, n)
     rest, sq = lane(jnp.zeros(NEURONS))
-    spread = jnp.sqrt(jnp.maximum((sq - rest * rest).mean(0), 0.0))
+    var = (sq - rest * rest).mean(0)
+    spread = jnp.where(var > 0.0, jnp.sqrt(jnp.where(var > 0.0, var, 1.0)), 0.0)
     pushes = PUSH * jax.nn.one_hot(poked, NEURONS)
     total = jax.lax.map(lambda p: lane(p)[0].mean(0), pushes, batch_size=16)
     return ((total - rest.mean(0)) / (spread + 0.01)).T
