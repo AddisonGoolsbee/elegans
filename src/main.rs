@@ -64,6 +64,9 @@ enum Cmd {
         /// How fast to teach ten kinds of neuron to fire as recorded, next to the rate
         #[arg(long, default_value_t = 0.0)]
         cells: f32,
+        /// Share of lives lived by worms that can't make some amine
+        #[arg(long, default_value_t = 0.0)]
+        mutants: f32,
         /// What to teach: gaits, then switch, hold and all
         #[arg(long, value_enum, default_value = "all")]
         lesson: Lesson,
@@ -150,11 +153,11 @@ fn main() {
             let g = start.map_or_else(|| Genome::start(&a), |p| Genome::read(&a, p));
             evolve(&a, g, &Plan { pairs, gens, sigma, rate, seconds, seeking, seed }, &out);
         }
-        Cmd::Learn { out, from, gens, dishes, rate, seconds, keep, clip, shake, cells, seeking, worth, lesson, seed } => {
+        Cmd::Learn { out, from, gens, dishes, rate, seconds, keep, clip, shake, cells, mutants, seeking, worth, lesson, seed } => {
             let a = Anatomy::load();
             let start = if out.exists() { Some(&out) } else { from.as_ref() };
             let g = start.map_or_else(|| Genome::start(&a), |p| Genome::read(&a, p));
-            learn(&a, g, &Course { dishes, gens, rate, seconds, keep, clip, shake, cells, seeking, worth, lesson, seed }, &out);
+            learn(&a, g, &Course { dishes, gens, rate, seconds, keep, clip, shake, cells, mutants, seeking, worth, lesson, seed }, &out);
         }
         Cmd::Hone { out, from, hold, kin, tries, seed } => {
             let a = Anatomy::load();

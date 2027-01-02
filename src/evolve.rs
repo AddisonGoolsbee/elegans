@@ -1,7 +1,7 @@
 //! Two ways to improve a genome. `evolve` tries pairs of opposite random tweaks and moves toward the
 //! ones that did better. `learn` runs lives backwards to get the slope along every gene at once.
 use crate::exam::{Mark, exam};
-use crate::brain::Anatomy;
+use crate::brain::{Anatomy, MUTANTS};
 use crate::life::learn::{Aim, priced, study};
 use crate::life::{Lesson, PAIR, Score, TERMS, Worn, lesson, live, setup};
 use crate::rng::Mt;
@@ -231,6 +231,8 @@ pub struct Course {
     /// How fast to teach neurons to fire as recorded, next to `rate`. They get steps of their own, because
     /// sharing them lets a strong push on neurons shrink the ones that mend the crawl.
     pub cells: f32,
+    /// Share of lives lived by worms that can't make some amine.
+    pub mutants: f32,
     pub lesson: Lesson,
     pub seed: u32,
 }
@@ -276,6 +278,7 @@ pub fn learn(a: &Anatomy, mut from: Genome, plan: &Course, out: &Path) -> Genome
                 // Batches come in twos that are shifted opposite ways.
                 let (mut r, way) = (Mt::new(seeds[i - i % 2]), if i % 2 == 0 { plan.shake } else { -plan.shake });
                 let shaken: Vec<f32> = at.iter().zip(&a.scale).map(|(x, c)| x + way * c * r.normal() as f32).collect();
+                let shaken = if r.uniform() < plan.mutants as f64 { a.without(&shaken, MUTANTS[r.next_u32() as usize % MUTANTS.len()]) } else { shaken };
                 // Most worms take over from one that has lived already, in another kind of dish.
                 let mut set = lesson(s, plan.lesson);
                 set.worn = worn.take().map(|w| {
@@ -374,7 +377,9 @@ pub fn hone(a: &Anatomy, mut from: Genome, hold: &[f32], kin: &[Vec<f32>], tries
     let mut best = again(&from.genes, &mut r);
     let mut graded = 1.0;
     // Every way of trying has a step size of its own, which grows when it works and shrinks when it doesn't.
-    let mut size = [0.3f32, 0.12, 0.05, 0.02, 0.5, 0.02];
+    // Never under a fifth of where it began, as steps too small to matter only win by luck.
+    const SIZES: [f32; 6] = [0.3, 0.12, 0.05, 0.02, 0.5, 0.02];
+    let mut size = SIZES;
     let (mut tried, mut kept) = ([0; 6], [0; 6]);
     // Steps that failed both ways, and how much worse the first way was than the second.
     let mut lost: VecDeque<(Vec<f32>, f32)> = VecDeque::new();
@@ -433,7 +438,7 @@ pub fn hone(a: &Anatomy, mut from: Genome, hold: &[f32], kin: &[Vec<f32>], tries
                 break;
             }
         }
-        size[way] *= if won { 1.3 } else { 0.95 };
+        size[way] = (size[way] * if won { 1.3 } else { 0.95 }).max(0.2 * SIZES[way]);
         if won {
             kept[way] += 1;
             from.generation += 1;

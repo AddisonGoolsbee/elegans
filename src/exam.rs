@@ -1,7 +1,7 @@
 //! One exam for a whole worm: what it does in dishes it never trained on, against what real worms do.
 //! Results of killing neurons are left out on purpose. Brains are picked by this, and those have to stay
 //! a check nobody picked for.
-use crate::brain::{Anatomy, Brain, DT};
+use crate::brain::{Anatomy, Brain, DT, MUTANTS};
 use crate::dish::{Blob, Dish, SOAK};
 use crate::life::{Fit, KNOWN, LANES, WINDOW, Way, likeness, plate_of};
 use crate::worm::Worm;
@@ -293,6 +293,11 @@ pub fn exam(a: &Anatomy, genes: &[f32], paper: u32) -> Exam {
         shower(b, 1000 * paper + 220 + s, [1500; 8], |i, l| at[i] >> l & 1 == 1)
     }).collect();
     let (in_front, on_it) = showers.split_at(4);
+    // Each next to a worm that makes them all.
+    let pace = |g: &[f32], s: u32| { let f = film(&a.compile(g), plate_of(false), ahead, s, 4000, &|_, _, _| {}); mean(&(0..LANES).map(|l| f.mean_speed(l, 1000, 4000)).collect::<Vec<_>>()) };
+    let paces: Vec<f32> = (0..16).into_par_iter().map(|i| pace(&MUTANTS.get(i / 4).map_or_else(|| genes.to_vec(), |m| a.without(genes, m)), i as u32 % 4)).collect();
+    let paces: Vec<f32> = paces.chunks(4).map(mean).collect();
+    let keeps = |m: usize| 1.0 - (paces[m] / paces[3].max(0.01) - 1.0).abs();
     let jobs: Vec<(usize, u32)> = (0..KINDS).flat_map(|t| (0..4).map(move |s| (t, s))).collect();
     let mut films: Vec<(usize, Film)> = jobs
         .into_par_iter()
@@ -490,6 +495,11 @@ pub fn exam(a: &Anatomy, genes: &[f32], paper: u32) -> Exam {
             // Real ones: up to 1.22 on average (Liu et al. 2022).
             mark("speed after a touch behind", at(quick, 0.5, 0.0), 1.0, 1.2),
             mark("curving after it, deg", veer, 40.0, 10.0),
+        ]),
+        ("mutants", vec![
+            mark("crawl as fast with no dopamine", keeps(0), 0.0, 0.9),
+            mark("the same, no serotonin", keeps(1), 0.0, 0.9),
+            mark("the same, neither", keeps(2), 0.0, 0.9),
         ]),
         ("neurons", vec![
             mark("ten kinds fire as recorded", mean(&alike), 0.0, 0.8),

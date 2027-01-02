@@ -153,6 +153,8 @@ fn receptor_sign(r: &str) -> f32 {
 }
 
 /// Chemicals that spread through the body instead of crossing a synapse.
+/// Amines some real worms can't make. All three kinds crawl as fast as others on a plate without food (Sawin et al. 2000).
+pub const MUTANTS: [&[&str]; 3] = [&["dopamine"], &["serotonin"], &["dopamine", "serotonin"]];
 pub const POOLS: usize = 19;
 pub const CHEMICALS: [&str; POOLS] = [
     "dopamine", "serotonin", "tyramine", "octopamine", "pdf-1", "pdf-2", "flp-1", "flp-4", "flp-5", "flp-10",
@@ -317,6 +319,29 @@ impl Anatomy {
         self.data.amines.iter().enumerate().filter(|(_, x)| x.amine == amine).map(|(k, _)| self.at.amine + k).collect()
     }
 
+    /// The same brain in a worm that makes none of these amines.
+    pub fn without(&self, g: &[f32], gone: &[&str]) -> Vec<f32> {
+        let mut out = g.to_vec();
+        gone.iter().flat_map(|x| self.amine_genes(x)).for_each(|i| out[i] = f32::NEG_INFINITY);
+        out
+    }
+
+    /// The same brain at rest, with amines only `share` as strong: what they add at their usual `level` goes into
+    /// each neuron's own bias instead.
+    pub fn fold_amines(&self, g: &[f32], level: &[f32], share: f32) -> Vec<f32> {
+        let mut out = g.to_vec();
+        for (k, x) in self.data.amines.iter().enumerate() {
+            let m = CHEMICALS.iter().position(|c| *c == x.amine).unwrap();
+            let w = receptor_sign(&x.receptor) * g[self.at.amine + k].clamp(-4.0, 3.0).exp() * 0.5;
+            for &i in &x.to {
+                let c = self.class[i];
+                out[self.at.bias + c] += (1.0 - share) * w * level[m] / self.class.iter().filter(|o| **o == c).count() as f32;
+            }
+            out[self.at.amine + k] = (g[self.at.amine + k] + share.ln()).max(-4.0);
+        }
+        out
+    }
+
     pub fn gap_genes(&self, x: &str, y: &str) -> Vec<usize> {
         let (x, y) = (self.class_id(x), self.class_id(y));
         let mut v: Vec<usize> = self.data.gap.iter().zip(&self.gap_pair)
@@ -469,7 +494,7 @@ impl Anatomy {
             b.organ.push((*i as u32, o as u32, w));
         }
         let amines = self.data.amines.iter().enumerate().map(|(k, a)| {
-            (a, receptor_sign(&a.receptor) * grow(g[at.amine + k]) * 0.5)
+            (a, receptor_sign(&a.receptor) * if g[at.amine + k] == f32::NEG_INFINITY { 0.0 } else { 0.5 * grow(g[at.amine + k]) })
         });
         // Whether each peptide excites or inhibits is mostly unknown, so these start at zero.
         let peptides = self.data.peptides.iter().enumerate().map(|(k, a)| (a, g[at.peptide + k]));
