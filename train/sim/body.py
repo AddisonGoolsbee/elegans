@@ -29,6 +29,23 @@ STIFF = np.array([max(thickness(np.float32((i + 1) * LINK)) ** 3, 0.15) * STIFFN
                  np.float32)
 
 _I, _J = np.array([(i, j) for i in range(LINKS) for j in range(i + APART, LINKS)]).T
+AHEAD = np.tril(np.ones((LINKS, LINKS), np.float32), -1)
+
+
+def _sum_over(m, v):
+    """`m @ v` over links, as a product: XLA's running sums cost several times more on CPU, and a multiply and
+    sum gets fused with what makes `v`, which it then makes again for every link."""
+    return jnp.tensordot(m, v, 1)
+
+
+def _ahead(v):
+    """Sum over the links ahead of each link."""
+    return _sum_over(AHEAD, v)
+
+
+def _behind(v):
+    """Sum over the links behind each link."""
+    return _sum_over(AHEAD.T, v)
 
 
 def trig(angle):
@@ -72,8 +89,9 @@ def _link(m, f, c, s, a, n, gxx, gxy, gyy, px, py):
     return m, (f[0] + px, f[1] + py, f[2] - (nx * px + ny * py))
 
 
-def balance(c, s, drag, hold, torque, grip, push):
-    """Link spins and head velocity at which all forces cancel. See `balance` in body.rs."""
+def sweep(c, s, drag, hold, torque, grip, push):
+    """Link spins and head velocity at which all forces cancel, by the link to link elimination of `balance` in
+    body.rs."""
     a, n = LINK * drag[0], LINK * drag[1]
     zero = jnp.zeros_like(a)
     last = [v[-1] for v in (*grip, *push)]
@@ -119,11 +137,77 @@ def balance(c, s, drag, hold, torque, grip, push):
     return jnp.concatenate([first[None], rest]), jnp.stack([vx, vy])
 
 
+# The balance is a symmetric linear system H z = g in the head velocity and the spins: link middles move by J z,
+# drag pushes back by D J z, joints resist bending. So its slope is one more sweep, on the load whose answer is
+# the incoming slope, and the slope of ybar . (g - H z) with ybar and z held.
+
+
+def _spread(c, s, fx, fy):
+    """J transposed: forces on link middles to the head and to each spin."""
+    return jnp.stack([fx.sum(0), fy.sum(0)]), s * (HALF * fx + LINK * _behind(fx)) - c * (HALF * fy + LINK * _behind(fy))
+
+
+def _bend(hold, spin):
+    b = hold * (spin[:-1] - spin[1:])
+    return jnp.concatenate([b, jnp.zeros_like(b[:1])]) - jnp.concatenate([jnp.zeros_like(b[:1]), b])
+
+
+def _unbalance(c, s, drag, hold, torque, grip, push, spin, v):
+    """g - H z."""
+    a, n = LINK * drag[0], LINK * drag[1]
+    wx, wy = spin * s, -spin * c
+    ux, uy = v[0] + LINK * _ahead(wx) + HALF * wx, v[1] + LINK * _ahead(wy) + HALF * wy
+    xx = n - (n - a) * c * c + grip[0]
+    xy = -(n - a) * c * s + grip[1]
+    yy = n - (n - a) * s * s + grip[2]
+    gv, gs = _spread(c, s, push[0] - (xx * ux + xy * uy), push[1] - (xy * ux + yy * uy))
+    bend = jnp.concatenate([torque, jnp.zeros_like(torque[:1])]) - jnp.concatenate([jnp.zeros_like(torque[:1]), torque])
+    return gv, gs + bend - n * LINK * LINK / 12.0 * spin - _bend(hold, spin)
+
+
+def _load(c, s, gv, gs):
+    """Pushes on the first two links and joint torques whose g is (gv, gs)."""
+    tx, ty = s[:2], -c[:2]
+    k = (gs.sum(0) - HALF * (tx[0] * gv[0] + ty[0] * gv[1])) / (HALF * ((tx[0] + tx[1]) ** 2 + (ty[0] + ty[1]) ** 2))
+    p1 = k * (tx[0] + tx[1]), k * (ty[0] + ty[1])
+    p0 = gv[0] - p1[0], gv[1] - p1[1]
+    left = gs - jnp.concatenate([
+        (tx[0] * (HALF * p0[0] + LINK * p1[0]) + ty[0] * (HALF * p0[1] + LINK * p1[1]))[None],
+        (HALF * (tx[1] * p1[0] + ty[1] * p1[1]))[None], jnp.zeros_like(gs[2:])])
+    zero = jnp.zeros_like(gs[2:])
+    return (left + _ahead(left))[:-1], (jnp.concatenate([p0[0][None], p1[0][None], zero]),
+                                      jnp.concatenate([p0[1][None], p1[1][None], zero]))
+
+
+@jax.custom_vjp
+def balance(c, s, drag, hold, torque, grip, push):
+    """Link spins and head velocity at which all forces cancel."""
+    return sweep(c, s, drag, hold, torque, grip, push)
+
+
+def _balance_fwd(c, s, drag, hold, torque, grip, push):
+    spin, v = sweep(c, s, drag, hold, torque, grip, push)
+    return (spin, v), (c, s, drag, hold, torque, grip, push, spin, v)
+
+
+def _balance_bwd(res, d):
+    c, s, drag, hold, torque, grip, push, spin, v = res
+    torque_d, push_d = _load(c, s, d[1], d[0])
+    spin_d, v_d = sweep(c, s, drag, hold, torque_d, grip, push_d)
+    def held(*x):
+        gv, gs = _unbalance(*x, spin, v)
+        return (gv * v_d).sum() + (gs * spin_d).sum()
+
+    return jax.grad(held, argnums=tuple(range(7)))(c, s, drag, hold, torque, grip, push)
+
+
+balance.defvjp(_balance_fwd, _balance_bwd)
+
+
 def step(b, pull, tension, drag, wall, dt, touch_given=True):
     """`Body::step`. Self contact is taken as given, as the Rust slopes take it."""
     cos, sin = b["cos"], b["sin"]
-    before = lambda v: jnp.concatenate([jnp.zeros_like(v[:1]), jnp.cumsum(v[:-1], 0)])
-    fx, fy = b["head"][0] - LINK * before(cos), b["head"][1] - LINK * before(sin)
+    fx, fy = b["head"][0] - LINK * _ahead(cos), b["head"][1] - LINK * _ahead(sin)
     tx, ty = touch_self(fx, fy, b["angle"], drag[1], dt)
     if touch_given:
         tx, ty = jax.lax.stop_gradient(tx), jax.lax.stop_gradient(ty)

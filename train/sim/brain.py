@@ -278,8 +278,24 @@ def col(v, x):
 
 
 def spread(x, w, src, dst, rows):
-    """Sum of `w * x[src]` into `rows` rows by `dst`, which is sorted."""
-    return jax.ops.segment_sum(col(w, x[src]) * x[src], dst, rows, indices_are_sorted=True)
+    """Sum of `w * x[src]` into `rows` rows by `dst`, which is sorted. Its slope sums back by `src` the same way,
+    keeping only `x` for the reverse pass rather than every edge's input."""
+    back = np.argsort(src, kind="stable")
+    src_b, dst_b, undo = src[back], dst[back], np.argsort(back)
+
+    def run(x, w):
+        return jax.ops.segment_sum(col(w, x[src]) * x[src], dst, rows, indices_are_sorted=True)
+
+    def slope(res, dy):
+        x, w = res
+        d = dy[dst_b]
+        dw = (x[src_b] * d).reshape(len(src), -1).sum(1)[undo]
+        dx = jax.ops.segment_sum(col(w[back], d) * d, src_b, x.shape[0], indices_are_sorted=True)
+        return dx, dw
+
+    f = jax.custom_vjp(run)
+    f.defvjp(lambda x, w: (run(x, w), (x, w)), slope)
+    return f(x, w)
 
 
 def release(x):

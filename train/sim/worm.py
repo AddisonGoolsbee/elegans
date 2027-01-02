@@ -119,7 +119,8 @@ KEEP = ("center", "angle", "curvature", "speed")
 def live(b, dish, heading, noise, schedule, keep=KEEP, chunk=None):
     """A life. `schedule` holds the background salt, drips, pokes and repellent drops at each step.
     Returns what `keep` names at each step: body parts, or `level`, `muscle`, `senses`, `head`, `hunger`.
-    With `chunk`, the reverse pass keeps only every chunk-th state and runs the rest again."""
+    With `chunk`, the reverse pass keeps only every chunk-th state and runs the rest again, then each step again
+    as it goes back through it, so no step's insides are ever stored past that step."""
     steps = schedule["salt_base"].shape[0]
 
     def one(w, x):
@@ -136,7 +137,7 @@ def live(b, dish, heading, noise, schedule, keep=KEEP, chunk=None):
 
     @jax.checkpoint
     def part(w, xs):
-        return jax.lax.scan(one, w, xs)
+        return jax.lax.scan(jax.checkpoint(one), w, xs)
 
     xs = jax.tree.map(lambda a: a.reshape((steps // chunk, chunk) + a.shape[1:]), xs)
     out = jax.lax.scan(part, w, xs)[1]
