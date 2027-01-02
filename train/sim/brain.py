@@ -286,8 +286,8 @@ def release(x):
     return 0.5 + 0.5 * x / (1.0 + jnp.abs(x))
 
 
-# xorshift32 is linear over bits, so the k-th draw is a fixed bit matrix times the state and all 302 draws of
-# a step come at once instead of one after another.
+# xorshift32 is linear over bits, so the state k draws on is a fixed bit matrix times the state now. Each step
+# jumps to every 16th draw at once, then runs 16 draws on from all those starts side by side.
 def _xorshift(v):
     v = v ^ (v << np.uint32(13))
     v = v ^ (v >> np.uint32(17))
@@ -303,7 +303,9 @@ def _jumps():
     return cols
 
 
-JUMPS = _jumps()
+BLOCK = 16
+BLOCKS = -(-NEURONS // BLOCK)
+STARTS = np.concatenate([(np.uint32(1) << np.arange(32, dtype=np.uint32))[None], _jumps()[BLOCK - 1 :: BLOCK]])[:BLOCKS]
 
 
 def seeds(seed, lanes=16):
@@ -322,11 +324,14 @@ def seeds(seed, lanes=16):
 def draws(state):
     """The 302 draws of one step, uniform in [-1, 1), and the state after them. Worms, if any, trail."""
     bits = (state >> col(np.arange(32, dtype=np.uint32), state[None])) & jnp.uint32(1)
-    x = jnp.where(bits.astype(bool), col(JUMPS, bits[None]), jnp.uint32(0))
-    while x.shape[1] > 1:
-        h = x.shape[1] // 2
-        x = x[:, :h] ^ x[:, h:]
-    v = x[:, 0]
+    x = jnp.where(bits.astype(bool), col(STARTS, bits[None]), jnp.uint32(0))
+    v = jax.lax.reduce(x, np.uint32(0), jax.lax.bitwise_xor, (1,))
+
+    def one(v, _):
+        v = _xorshift(v)
+        return v, v
+
+    v = jnp.swapaxes(jax.lax.scan(one, v, None, BLOCK)[1], 0, 1).reshape(BLOCKS * BLOCK, *state.shape)[:NEURONS]
     u = jax.lax.bitcast_convert_type(v, jnp.int32).astype(jnp.float32) * (1.0 / 2147483648.0)
     return u, v[-1]
 
