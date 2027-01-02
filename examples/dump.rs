@@ -5,7 +5,7 @@ use worm::body::JOINTS;
 use worm::evolve::Genome;
 use worm::lanes::Noise;
 use worm::life::learn::{Aim, study};
-use worm::life::{Asks, LANES, Score, Setup, TERMS, Way, live, setup};
+use worm::life::{Asks, DROPS, LANES, Score, Setup, TERMS, Way, live, setup};
 use worm::worm::Worm;
 
 type Lanes = [f32; LANES];
@@ -86,7 +86,6 @@ fn life(a: &Anatomy, genes: &[f32], seed: u32, seconds: f32, slopes: bool, dir: 
     o.put("wall", &[1], [d.wall]);
     let blob = |x: &worm::dish::Blob<LANES>| [x.x, x.y, x.peak, x.tight];
     o.put("salt", &[4, LANES], blob(&d.salt[0]).iter().flatten().copied());
-    o.put("repellent", &[4, LANES], blob(&d.repellent[0]).iter().flatten().copied());
     let w = &d.lawn[0];
     o.put("lawn", &[4, LANES], [w.x, w.y, w.radius, w.density].iter().flatten().copied());
     o.put("warmth", &[3, LANES], [d.warmth, d.warmth_slope[0], d.warmth_slope[1]].iter().flatten().copied());
@@ -95,6 +94,7 @@ fn life(a: &Anatomy, genes: &[f32], seed: u32, seconds: f32, slopes: bool, dir: 
     let mut dish = set.dish.clone();
     let mut worm = Worm::new([0.0; LANES], [0.0; LANES], set.heading, &set.dish, seed);
     let mut asks = Asks::default();
+    let (mut fallen, mut bad) = (vec![], vec![]);
     let (mut drip, mut salt, mut poke) = (vec![], vec![], vec![]);
     let (mut center, mut head, mut angle, mut bend, mut speed) = (vec![], vec![], vec![], vec![], vec![]);
     let (mut level, mut muscle, mut senses, mut hunger) = (vec![], vec![], vec![], vec![]);
@@ -103,6 +103,9 @@ fn life(a: &Anatomy, genes: &[f32], seed: u32, seconds: f32, slopes: bool, dir: 
         dish.drip = set.drip(k);
         dish.salt_base = set.salt(k);
         worm.poke = set.touch(k);
+        set.rain(k, &worm.body.head, &worm.body.center, &mut fallen);
+        set.puddles(k, &fallen, &mut dish);
+        bad.push(dish.repellent.iter().flat_map(blob).collect::<Vec<Lanes>>());
         worm.step(&b, &dish);
         if span.contains(&k) && (k - span.start) % 363 == 0 {
             asks.next(&set, &worm.body.center);
@@ -128,6 +131,8 @@ fn life(a: &Anatomy, genes: &[f32], seed: u32, seconds: f32, slopes: bool, dir: 
     }
     o.rows("senses", &senses);
     o.rows("hunger", &hunger);
+    o.rows("repellent", &bad);
+    o.put("drops", &[1], [DROPS as f32]);
     let code = |w: &Option<Way>| match w {
         Some(Way::Ahead) => 0.0,
         Some(Way::Back) => 1.0,
@@ -137,7 +142,7 @@ fn life(a: &Anatomy, genes: &[f32], seed: u32, seconds: f32, slopes: bool, dir: 
     o.put("span", &[2], [span.start as f32, span.end as f32]);
     o.put("score", &[TERMS], live(&b, &set, seconds).values());
     if slopes {
-        for (t, name) in Score::names().iter().enumerate().filter(|(_, n)| ["shape", "salt"].contains(n)) {
+        for (t, name) in Score::names().iter().enumerate().filter(|(_, n)| ["shape", "salt", "clean"].contains(n)) {
             let price: [f32; TERMS] = std::array::from_fn(|i| if i == t { 1.0 } else { 0.0 });
             let s = study(a, genes, &set, seconds, &Aim { price, keep: 1.0 }).0;
             o.put(&format!("slope_{name}"), &[s.len(), LANES], s.iter().flatten().copied());
@@ -158,8 +163,9 @@ fn main() {
     o.put("test", &[test.len()], test.iter().copied());
     o.save(&dir, "genes");
     brain(&a, &real, &dir);
-    life(&a, &real, 1, 14.0, false, &dir, "life_worm_1");
-    for seed in [1, 2] {
+    life(&a, &real, 1, 40.0, false, &dir, "life_worm_1");
+    life(&a, &real, 2, 40.0, false, &dir, "life_worm_2");
+    for seed in [1, 2, 4] {
         life(&a, &test, seed, 14.0, true, &dir, &format!("life_test_{seed}"));
     }
 }

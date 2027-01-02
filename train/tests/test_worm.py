@@ -9,6 +9,7 @@ from sim.dump import lanes_first, load
 
 A = brain.Anatomy()
 PARTS = ("center", "angle", "curvature", "level", "speed", "senses")
+MARKS = [1, 10, 100, 300, 1000, 2000, 3000, 4000]
 
 
 def errors(name, genome):
@@ -29,12 +30,13 @@ def crossing(err, limit=1e-3):
     return int(over[0]) + 1 if over.size else None
 
 
-@pytest.mark.parametrize("name,genome", [("life_worm_1", "worm"), ("life_test_1", "test")])
+@pytest.mark.parametrize("name,genome", [("life_worm_1", "worm"), ("life_worm_2", "worm"), ("life_test_1", "test")])
 def test_worm_steps_match(name, genome):
     err = errors(name, genome)
     print()
     for p, e in err.items():
-        print(f"{name} {p:9} step 1 {e[0]:.1e}  10 {e[9]:.1e}  100 {e[99]:.1e}  300 {e[299]:.1e}  over 1e-3 at {crossing(e)}")
+        marks = "  ".join(f"{m} {e[m - 1]:.1e}" for m in MARKS if m <= e.size)
+        print(f"{name} {p:9} {marks}  over 1e-3 at {crossing(e)}")
     # Rounding grows from float size, so the first hundred steps stay close.
     for p in ("center", "angle", "curvature"):
         assert err[p][:100].max() < 1e-3, p

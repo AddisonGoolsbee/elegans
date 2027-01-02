@@ -33,7 +33,8 @@ def batch(n, steps):
     heading = tile(heading)
     noise = jnp.asarray(np.concatenate([brain.seeds(s) for s in range(reps)]))
     schedule = dict(salt_base=jnp.broadcast_to(dish["salt_base0"][:, None], (n, steps)),
-                    drip=jnp.zeros((n, steps, 2)), poke=jnp.zeros((n, steps, 2)))
+                    drip=jnp.zeros((n, steps, 2)), poke=jnp.zeros((n, steps, 2)),
+                    repellent=jnp.zeros((n, steps, 8, 4)))
     return dish, heading, noise, schedule
 
 

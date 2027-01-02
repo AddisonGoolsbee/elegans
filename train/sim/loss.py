@@ -9,6 +9,8 @@ PHASE = np.array([4.35, 3.97, 3.45, 3.02, 2.58, 2.21, 1.82, 1.45, 1.09, 0.76, 0.
                   -2.15, -2.54, -2.96, -3.39, -3.84, -4.21, -4.66, -4.86], np.float32)
 POWER = len(BEND) * WINDOW / 2.0
 SALT = 1
+RAIN = 8
+BEHIND = 9
 LATE = 0.5
 
 
@@ -45,3 +47,13 @@ def salt(center, task, salt_xy, start):
     far = jnp.sqrt((d * d).sum(-1))
     got = jnp.maximum(1.0 - far / start[:, None], -3.0)
     return (got.sum(1) * on).sum() / (steps - late) / jnp.maximum(on.sum(), 1.0)
+
+
+def clean(head, repellent, task, span):
+    """Minus the repellent at the nose, over the scored steps, on dishes with repellent lying on the plate.
+    `repellent` is the drops at each step, [worms, steps, DROPS, 4], taken as given."""
+    start, end = span
+    d = head[:, start:end, None, :] - repellent[:, start:end, :, :2]
+    met = (repellent[:, start:end, :, 2] * jnp.exp(-(d * d).sum(-1) * repellent[:, start:end, :, 3])).sum(-1)
+    on = jnp.isin(jnp.asarray(task), jnp.array([RAIN, BEHIND])).astype(jnp.float32)
+    return -(met.sum(1) * on).sum() / (end - start) / jnp.maximum(on.sum(), 1.0)
