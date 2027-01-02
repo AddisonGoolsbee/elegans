@@ -29,7 +29,6 @@ STIFF = np.array([max(thickness(np.float32((i + 1) * LINK)) ** 3, 0.15) * STIFFN
                  np.float32)
 
 _I, _J = np.array([(i, j) for i in range(LINKS) for j in range(i + APART, LINKS)]).T
-UNROLL = 1
 
 
 def trig(angle):
@@ -97,7 +96,7 @@ def balance(c, s, drag, hold, torque, grip, push):
         return _link(m, f, ci, si, a, n, gxx, gxy, gyy, px, py), rule
 
     xs = (hold, torque, c[:-1], s[:-1], *[v[:-1] for v in (*grip, *push)])
-    (m, f), rule = jax.lax.scan(joint, (m, f), xs, reverse=True, unroll=UNROLL)
+    (m, f), rule = jax.lax.scan(joint, (m, f), xs, reverse=True)
     xx, xy, yy, xw, yw, ww = m
     inv = 1.0 / xx
     hy, hw = xy * inv, xw * inv
@@ -116,7 +115,7 @@ def balance(c, s, drag, hold, torque, grip, push):
         w = w - (r0 * ux + r1 * uy + r2 * w + r3)
         return (ux, uy, w), w
 
-    rest = jax.lax.scan(down, (vx, vy, first), (*rule, c[:-1], s[:-1]), unroll=UNROLL)[1]
+    rest = jax.lax.scan(down, (vx, vy, first), (*rule, c[:-1], s[:-1]))[1]
     return jnp.concatenate([first[None], rest]), jnp.stack([vx, vy])
 
 
