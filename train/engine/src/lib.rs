@@ -237,6 +237,12 @@ fn limits<'py>(py: Python<'py>) -> PyResult<Bound<'py, PyArray2<f32>>> {
     Ok(PyArray2::from_vec2(py, &rows)?)
 }
 
+/// How far each gene usually moves: training steps are in these units.
+#[pyfunction]
+fn scale<'py>(py: Python<'py>) -> Bound<'py, PyArray1<f32>> {
+    PyArray1::from_vec(py, anatomy().scale.clone())
+}
+
 #[pymodule]
 fn engine(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Life>()?;
@@ -244,6 +250,7 @@ fn engine(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(score, m)?)?;
     m.add_function(wrap_pyfunction!(genome, m)?)?;
     m.add_function(wrap_pyfunction!(limits, m)?)?;
+    m.add_function(wrap_pyfunction!(scale, m)?)?;
     m.add("PARTS", PARTS.map(|p| (p.0, p.1)).to_vec())?;
     m.add("TERMS", Score::names().to_vec())?;
     m.add("NEURONS", anatomy().neurons.iter().map(|n| n.name.clone()).collect::<Vec<_>>())?;

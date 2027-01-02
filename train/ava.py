@@ -14,9 +14,12 @@ import engine
 
 ROOT = Path(__file__).resolve().parent.parent
 SECONDS = 40.0
-SEEDS = [1, 2, 4, 5]
+SEEDS = [s for s in range(1, 19) if s % 3 != 2]
 AVA = [engine.NEURONS.index(n) for n in ("AVAL", "AVAR")]
 AFTER = 100
+KEEP = 0.997
+SIZE = 0.03
+STEPS = 4
 
 
 def after_drops(drip):
@@ -41,11 +44,15 @@ def run(genes):
 if __name__ == "__main__":
     genes = engine.genome(str(ROOT / "models/worm.json"))
     lo, hi = engine.limits().T
-    life, before, slope, steps = run(genes)
-    slopes = life.back({"level": slope})
-    print(f"{steps} worm steps after drops, loss {before:.5f}, slope norm {np.linalg.norm(slopes):.4g}")
-    for size in [0.01, 0.03, 0.1, 0.3]:
-        step = -size * slopes / np.linalg.norm(slopes)
-        moved = np.clip(genes + step, lo, hi).astype(np.float32)
-        now = run(moved)[1]
-        print(f"step {size}: loss {before:.5f} -> {now:.5f}, slopes said {before + float(slopes @ (moved - genes)):.5f}")
+    scale = engine.scale()
+    rng = np.random.default_rng(0)
+    # Steps in units of each gene's scale, as `learn` takes them.
+    along = lambda d: np.clip(genes + SIZE * scale * d / np.linalg.norm(d), lo, hi).astype(np.float32)
+    for k in range(STEPS):
+        life, value, slope, steps = run(genes)
+        slopes = life.back({"level": slope}, keep=KEEP)
+        luck = [run(along(rng.standard_normal(genes.shape)))[1] for _ in range(2)]
+        print(f"step {k}: loss {value:.4f} over {steps} worm steps after drops, random steps give {luck[0]:.4f} {luck[1]:.4f}",
+              flush=True)
+        genes = along(-scale * slopes)
+    print(f"after {STEPS} steps: loss {run(genes)[1]:.4f}")
