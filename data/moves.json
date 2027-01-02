@@ -1,0 +1,3893 @@
+{
+ "source": "Open Worm Movement Database, Schafer lab (Yemini et al. 2013), the 19 Zenodo records data/crawl.py reads",
+ "units": "speeds in body lengths a second; times in seconds; turns in degrees; rates a minute",
+ "method": {
+  "modes": "the file's motion_modes: 1 forward, -1 backward, 0 paused, blank for none of them; a blank under 0.3 s of lost skeleton between two frames of one mode takes that mode",
+  "tracked": "frames with a skeleton within 0.3 s; a bout touching untracked frames or either end of the film is censored, left out of durations",
+  "speed": "midbody_speed over the worm's median length, in forward frames, and negated in backward frames",
+  "reversal": "a run of backward frames; reversals per minute counts every run whose start was seen, over tracked minutes",
+  "between reversals": "from the end of one reversal to the start of the next in one tracked stretch; films of one minute cut most of these off, so off food these run short",
+  "turn": "angle between the way the worm faced, tail to head averaged, in the 2 s before the reversal and 3 to 5 s after it ended; left blank when either stretch has backing up or leaves the tracked film",
+  "sharp turns": "omega plus upsilon turns from the file's own event counts, over the whole film; a blank count means none",
+  "spread": "'90% over worms' redraws the worms with replacement 2000 times; per worm numbers are under worms"
+ },
+ "split": {
+  "off food": {
+   "held": [
+    1033115,
+    1033177,
+    1033199
+   ],
+   "train": [
+    1033159,
+    1033189,
+    1033201,
+    1033229,
+    1033285,
+    1033287,
+    1033289,
+    1033297,
+    1033327
+   ]
+  },
+  "on food": {
+   "held": [
+    1006510,
+    1022012
+   ],
+   "train": [
+    1011911,
+    1015707,
+    1022224,
+    1031737,
+    1033474
+   ]
+  },
+  "rule": "per food, the records whose sha256 of the id sorts first are held out"
+ },
+ "groups": {
+  "off food": {
+   "all": {
+    "worms": [
+     1033115,
+     1033159,
+     1033177,
+     1033189,
+     1033199,
+     1033201,
+     1033229,
+     1033285,
+     1033287,
+     1033289,
+     1033297,
+     1033327
+    ],
+    "tracked minutes": 9.8,
+    "forward speed": {
+     "value": 0.276,
+     "90% over worms": [
+      0.251,
+      0.296
+     ],
+     "frames": {
+      "n": 12549,
+      "p10": 0.175,
+      "p25": 0.221,
+      "p50": 0.276,
+      "p75": 0.324,
+      "p90": 0.366
+     }
+    },
+    "reverse speed": {
+     "value": 0.328,
+     "90% over worms": [
+      0.304,
+      0.343
+     ],
+     "frames": {
+      "n": 1343,
+      "p10": 0.174,
+      "p25": 0.26,
+      "p50": 0.328,
+      "p75": 0.367,
+      "p90": 0.405
+     }
+    },
+    "reversals per minute": {
+     "value": 2.047,
+     "90% over worms": [
+      1.074,
+      2.972
+     ],
+     "count": 20
+    },
+    "reversal seconds": {
+     "value": 2.54,
+     "90% over worms": [
+      1.94,
+      3.04
+     ],
+     "all": {
+      "n": 20,
+      "p10": 1.341,
+      "p25": 1.812,
+      "p50": 2.54,
+      "p75": 3.742,
+      "p90": 3.986,
+      "max": 4.64
+     }
+    },
+    "between reversals": {
+     "value": 6.318,
+     "90% over worms": [
+      4.532,
+      15.074
+     ],
+     "all": {
+      "n": 7,
+      "p10": 2.814,
+      "p25": 4.407,
+      "p50": 6.318,
+      "p75": 7.44,
+      "p90": 14.258
+     }
+    },
+    "forward bout": {
+     "value": 6.691,
+     "90% over worms": [
+      5.187,
+      19.748
+     ],
+     "all": {
+      "n": 15,
+      "p10": 2.135,
+      "p25": 5.044,
+      "p50": 6.691,
+      "p75": 15.575,
+      "p90": 24.212
+     }
+    },
+    "turn": {
+     "value": 61.9,
+     "90% over worms": [
+      24.7,
+      138.85
+     ],
+     "by reversal seconds": [
+      {
+       "seconds": [
+        0.5,
+        1.0
+       ],
+       "n": 1,
+       "p10": 28.3,
+       "p25": 28.3,
+       "p50": 28.3,
+       "p75": 28.3,
+       "p90": 28.3
+      },
+      {
+       "seconds": [
+        1.0,
+        1.5
+       ],
+       "n": 2,
+       "p10": 11.11,
+       "p25": 13.375,
+       "p50": 17.15,
+       "p75": 20.925,
+       "p90": 23.19
+      },
+      {
+       "seconds": [
+        1.5,
+        2.5
+       ],
+       "n": 2,
+       "p10": 43.11,
+       "p25": 65.025,
+       "p50": 101.55,
+       "p75": 138.075,
+       "p90": 159.99
+      },
+      {
+       "seconds": [
+        2.5,
+        99.0
+       ],
+       "n": 4,
+       "p10": 74.26,
+       "p25": 92.8,
+       "p50": 139.4,
+       "p75": 176.05,
+       "p90": 176.68
+      }
+     ],
+     "spearman with seconds": 0.68
+    },
+    "sharp turns per minute": {
+     "value": 1.683,
+     "90% over worms": [
+      1.034,
+      2.292
+     ],
+     "omega": 15,
+     "upsilon": 2
+    }
+   },
+   "train": {
+    "worms": [
+     1033159,
+     1033189,
+     1033201,
+     1033229,
+     1033285,
+     1033287,
+     1033289,
+     1033297,
+     1033327
+    ],
+    "tracked minutes": 7.1,
+    "forward speed": {
+     "value": 0.279,
+     "90% over worms": [
+      0.259,
+      0.302
+     ],
+     "frames": {
+      "n": 8819,
+      "p10": 0.182,
+      "p25": 0.227,
+      "p50": 0.279,
+      "p75": 0.325,
+      "p90": 0.363
+     }
+    },
+    "reverse speed": {
+     "value": 0.331,
+     "90% over worms": [
+      0.308,
+      0.346
+     ],
+     "frames": {
+      "n": 1194,
+      "p10": 0.177,
+      "p25": 0.265,
+      "p50": 0.331,
+      "p75": 0.368,
+      "p90": 0.411
+     }
+    },
+    "reversals per minute": {
+     "value": 2.388,
+     "90% over worms": [
+      1.135,
+      3.606
+     ],
+     "count": 17
+    },
+    "reversal seconds": {
+     "value": 2.61,
+     "90% over worms": [
+      2.18,
+      3.84
+     ],
+     "all": {
+      "n": 17,
+      "p10": 1.502,
+      "p25": 1.83,
+      "p50": 2.61,
+      "p75": 3.84,
+      "p90": 4.034,
+      "max": 4.64
+     }
+    },
+    "between reversals": {
+     "value": 6.318,
+     "90% over worms": [
+      4.532,
+      15.074
+     ],
+     "all": {
+      "n": 7,
+      "p10": 2.814,
+      "p25": 4.407,
+      "p50": 6.318,
+      "p75": 7.44,
+      "p90": 14.258
+     }
+    },
+    "forward bout": {
+     "value": 6.123,
+     "90% over worms": [
+      4.94,
+      11.427
+     ],
+     "all": {
+      "n": 13,
+      "p10": 1.885,
+      "p25": 4.94,
+      "p50": 6.123,
+      "p75": 7.605,
+      "p90": 15.77
+     }
+    },
+    "turn": {
+     "value": 103.1,
+     "90% over worms": [
+      26.5,
+      174.6
+     ],
+     "by reversal seconds": [
+      {
+       "seconds": [
+        0.5,
+        1.0
+       ],
+       "n": 1,
+       "p10": 28.3,
+       "p25": 28.3,
+       "p50": 28.3,
+       "p75": 28.3,
+       "p90": 28.3
+      },
+      {
+       "seconds": [
+        1.0,
+        1.5
+       ],
+       "n": 1,
+       "p10": 24.7,
+       "p25": 24.7,
+       "p50": 24.7,
+       "p75": 24.7,
+       "p90": 24.7
+      },
+      {
+       "seconds": [
+        1.5,
+        2.5
+       ],
+       "n": 1,
+       "p10": 174.6,
+       "p25": 174.6,
+       "p50": 174.6,
+       "p75": 174.6,
+       "p90": 174.6
+      },
+      {
+       "seconds": [
+        2.5,
+        99.0
+       ],
+       "n": 4,
+       "p10": 74.26,
+       "p25": 92.8,
+       "p50": 139.4,
+       "p75": 176.05,
+       "p90": 176.68
+      }
+     ],
+     "spearman with seconds": 0.39
+    },
+    "sharp turns per minute": {
+     "value": 1.897,
+     "90% over worms": [
+      1.094,
+      2.695
+     ],
+     "omega": 12,
+     "upsilon": 2
+    }
+   },
+   "held": {
+    "worms": [
+     1033115,
+     1033177,
+     1033199
+    ],
+    "tracked minutes": 2.6,
+    "forward speed": {
+     "value": 0.267,
+     "90% over worms": [
+      0.21,
+      0.296
+     ],
+     "frames": {
+      "n": 3730,
+      "p10": 0.165,
+      "p25": 0.206,
+      "p50": 0.267,
+      "p75": 0.323,
+      "p90": 0.371
+     }
+    },
+    "reverse speed": {
+     "value": 0.286,
+     "90% over worms": [
+      0.281,
+      0.302
+     ],
+     "frames": {
+      "n": 149,
+      "p10": 0.144,
+      "p25": 0.237,
+      "p50": 0.286,
+      "p75": 0.352,
+      "p90": 0.378
+     }
+    },
+    "reversals per minute": {
+     "value": 1.132,
+     "90% over worms": [
+      0.417,
+      1.724
+     ],
+     "count": 3
+    },
+    "reversal seconds": {
+     "value": 1.94,
+     "90% over worms": [
+      1.905,
+      1.94
+     ],
+     "all": {
+      "n": 3,
+      "p10": 1.252,
+      "p25": 1.51,
+      "p50": 1.94,
+      "p75": 2.335,
+      "p90": 2.572,
+      "max": 2.73
+     }
+    },
+    "between reversals": {
+     "value": null,
+     "90% over worms": null,
+     "all": {
+      "n": 0
+     }
+    },
+    "forward bout": {
+     "value": 30.129,
+     "90% over worms": [
+      24.624,
+      35.635
+     ],
+     "all": {
+      "n": 2,
+      "p10": 25.725,
+      "p25": 27.377,
+      "p50": 30.129,
+      "p75": 32.882,
+      "p90": 34.534
+     }
+    },
+    "turn": {
+     "value": 19.05,
+     "90% over worms": [
+      9.6,
+      28.5
+     ],
+     "by reversal seconds": [
+      {
+       "seconds": [
+        0.5,
+        1.0
+       ],
+       "n": 0
+      },
+      {
+       "seconds": [
+        1.0,
+        1.5
+       ],
+       "n": 1,
+       "p10": 9.6,
+       "p25": 9.6,
+       "p50": 9.6,
+       "p75": 9.6,
+       "p90": 9.6
+      },
+      {
+       "seconds": [
+        1.5,
+        2.5
+       ],
+       "n": 1,
+       "p10": 28.5,
+       "p25": 28.5,
+       "p50": 28.5,
+       "p75": 28.5,
+       "p90": 28.5
+      },
+      {
+       "seconds": [
+        2.5,
+        99.0
+       ],
+       "n": 0
+      }
+     ],
+     "spearman with seconds": null
+    },
+    "sharp turns per minute": {
+     "value": 1.103,
+     "90% over worms": [
+      0.41,
+      1.667
+     ],
+     "omega": 3,
+     "upsilon": 0
+    }
+   },
+   "between worms": {
+    "reversals per minute": {
+     "min": 0.0,
+     "median": 1.08,
+     "max": 6.25
+    },
+    "sharp turns per minute": {
+     "min": 0.0,
+     "median": 2.0,
+     "max": 4.0
+    },
+    "median forward speed": {
+     "min": 0.182,
+     "median": 0.263,
+     "max": 0.339
+    },
+    "length mm": {
+     "min": 1.075,
+     "median": 1.177,
+     "max": 1.367
+    }
+   }
+  },
+  "on food": {
+   "all": {
+    "worms": [
+     1006510,
+     1011911,
+     1015707,
+     1022012,
+     1022224,
+     1031737,
+     1033474
+    ],
+    "tracked minutes": 79.7,
+    "forward speed": {
+     "value": 0.163,
+     "90% over worms": [
+      0.113,
+      0.185
+     ],
+     "frames": {
+      "n": 89882,
+      "p10": 0.066,
+      "p25": 0.103,
+      "p50": 0.163,
+      "p75": 0.214,
+      "p90": 0.256
+     }
+    },
+    "reverse speed": {
+     "value": 0.152,
+     "90% over worms": [
+      0.13,
+      0.21
+     ],
+     "frames": {
+      "n": 13395,
+      "p10": 0.063,
+      "p25": 0.092,
+      "p50": 0.152,
+      "p75": 0.239,
+      "p90": 0.32
+     }
+    },
+    "reversals per minute": {
+     "value": 3.301,
+     "90% over worms": [
+      2.411,
+      4.405
+     ],
+     "count": 263
+    },
+    "reversal seconds": {
+     "value": 1.47,
+     "90% over worms": [
+      1.37,
+      1.63
+     ],
+     "all": {
+      "n": 263,
+      "p10": 0.77,
+      "p25": 1.03,
+      "p50": 1.47,
+      "p75": 2.115,
+      "p90": 2.9,
+      "max": 5.99
+     }
+    },
+    "between reversals": {
+     "value": 9.024,
+     "90% over worms": [
+      6.826,
+      11.655
+     ],
+     "all": {
+      "n": 224,
+      "p10": 1.439,
+      "p25": 4.204,
+      "p50": 9.024,
+      "p75": 16.891,
+      "p90": 36.13
+     }
+    },
+    "forward bout": {
+     "value": 2.164,
+     "90% over worms": [
+      1.765,
+      3.78
+     ],
+     "all": {
+      "n": 507,
+      "p10": 0.866,
+      "p25": 1.265,
+      "p50": 2.164,
+      "p75": 6.011,
+      "p90": 13.946
+     }
+    },
+    "turn": {
+     "value": 22.0,
+     "90% over worms": [
+      18.7,
+      36.2
+     ],
+     "by reversal seconds": [
+      {
+       "seconds": [
+        0.5,
+        1.0
+       ],
+       "n": 39,
+       "p10": 2.14,
+       "p25": 7.25,
+       "p50": 16.6,
+       "p75": 22.55,
+       "p90": 35.7
+      },
+      {
+       "seconds": [
+        1.0,
+        1.5
+       ],
+       "n": 42,
+       "p10": 2.11,
+       "p25": 5.525,
+       "p50": 17.6,
+       "p75": 32.025,
+       "p90": 56.62
+      },
+      {
+       "seconds": [
+        1.5,
+        2.5
+       ],
+       "n": 55,
+       "p10": 8.1,
+       "p25": 15.4,
+       "p50": 27.7,
+       "p75": 51.9,
+       "p90": 92.32
+      },
+      {
+       "seconds": [
+        2.5,
+        99.0
+       ],
+       "n": 29,
+       "p10": 11.88,
+       "p25": 21.5,
+       "p50": 44.4,
+       "p75": 101.6,
+       "p90": 140.86
+      }
+     ],
+     "spearman with seconds": 0.35
+    },
+    "sharp turns per minute": {
+     "value": 0.755,
+     "90% over worms": [
+      0.52,
+      1.049
+     ],
+     "omega": 53,
+     "upsilon": 25
+    }
+   },
+   "train": {
+    "worms": [
+     1011911,
+     1015707,
+     1022224,
+     1031737,
+     1033474
+    ],
+    "tracked minutes": 49.9,
+    "forward speed": {
+     "value": 0.156,
+     "90% over worms": [
+      0.099,
+      0.187
+     ],
+     "frames": {
+      "n": 57293,
+      "p10": 0.064,
+      "p25": 0.097,
+      "p50": 0.156,
+      "p75": 0.21,
+      "p90": 0.25
+     }
+    },
+    "reverse speed": {
+     "value": 0.144,
+     "90% over worms": [
+      0.124,
+      0.221
+     ],
+     "frames": {
+      "n": 8887,
+      "p10": 0.062,
+      "p25": 0.09,
+      "p50": 0.144,
+      "p75": 0.222,
+      "p90": 0.305
+     }
+    },
+    "reversals per minute": {
+     "value": 3.67,
+     "90% over worms": [
+      2.224,
+      5.096
+     ],
+     "count": 183
+    },
+    "reversal seconds": {
+     "value": 1.43,
+     "90% over worms": [
+      1.33,
+      1.8
+     ],
+     "all": {
+      "n": 183,
+      "p10": 0.77,
+      "p25": 1.03,
+      "p50": 1.43,
+      "p75": 2.045,
+      "p90": 2.758,
+      "max": 5.32
+     }
+    },
+    "between reversals": {
+     "value": 7.509,
+     "90% over worms": [
+      6.16,
+      10.689
+     ],
+     "all": {
+      "n": 158,
+      "p10": 1.369,
+      "p25": 3.505,
+      "p50": 7.509,
+      "p75": 14.935,
+      "p90": 25.035
+     }
+    },
+    "forward bout": {
+     "value": 2.131,
+     "90% over worms": [
+      1.831,
+      3.959
+     ],
+     "all": {
+      "n": 351,
+      "p10": 0.833,
+      "p25": 1.299,
+      "p50": 2.131,
+      "p75": 4.479,
+      "p90": 13.087
+     }
+    },
+    "turn": {
+     "value": 21.75,
+     "90% over worms": [
+      19.6,
+      50.1
+     ],
+     "by reversal seconds": [
+      {
+       "seconds": [
+        0.5,
+        1.0
+       ],
+       "n": 28,
+       "p10": 1.81,
+       "p25": 6.975,
+       "p50": 17.35,
+       "p75": 24.2,
+       "p90": 33.7
+      },
+      {
+       "seconds": [
+        1.0,
+        1.5
+       ],
+       "n": 28,
+       "p10": 2.14,
+       "p25": 4.625,
+       "p50": 23.8,
+       "p75": 38.875,
+       "p90": 59.55
+      },
+      {
+       "seconds": [
+        1.5,
+        2.5
+       ],
+       "n": 38,
+       "p10": 8.37,
+       "p25": 15.3,
+       "p50": 22.45,
+       "p75": 34.675,
+       "p90": 68.51
+      },
+      {
+       "seconds": [
+        2.5,
+        99.0
+       ],
+       "n": 18,
+       "p10": 12.64,
+       "p25": 22.25,
+       "p50": 39.65,
+       "p75": 99.4,
+       "p90": 141.14
+      }
+     ],
+     "spearman with seconds": 0.31
+    },
+    "sharp turns per minute": {
+     "value": 0.681,
+     "90% over worms": [
+      0.454,
+      1.068
+     ],
+     "omega": 34,
+     "upsilon": 16
+    }
+   },
+   "held": {
+    "worms": [
+     1006510,
+     1022012
+    ],
+    "tracked minutes": 29.8,
+    "forward speed": {
+     "value": 0.173,
+     "90% over worms": [
+      0.118,
+      0.194
+     ],
+     "frames": {
+      "n": 32589,
+      "p10": 0.07,
+      "p25": 0.116,
+      "p50": 0.173,
+      "p75": 0.221,
+      "p90": 0.265
+     }
+    },
+    "reverse speed": {
+     "value": 0.173,
+     "90% over worms": [
+      0.129,
+      0.26
+     ],
+     "frames": {
+      "n": 4508,
+      "p10": 0.064,
+      "p25": 0.098,
+      "p50": 0.173,
+      "p75": 0.272,
+      "p90": 0.354
+     }
+    },
+    "reversals per minute": {
+     "value": 2.684,
+     "90% over worms": [
+      2.619,
+      2.748
+     ],
+     "count": 80
+    },
+    "reversal seconds": {
+     "value": 1.565,
+     "90% over worms": [
+      1.53,
+      1.6
+     ],
+     "all": {
+      "n": 80,
+      "p10": 0.793,
+      "p25": 1.03,
+      "p50": 1.565,
+      "p75": 2.248,
+      "p90": 3.503,
+      "max": 5.99
+     }
+    },
+    "between reversals": {
+     "value": 12.987,
+     "90% over worms": [
+      10.922,
+      17.849
+     ],
+     "all": {
+      "n": 66,
+      "p10": 2.048,
+      "p25": 5.461,
+      "p50": 12.987,
+      "p75": 28.097,
+      "p90": 44.306
+     }
+    },
+    "forward bout": {
+     "value": 2.248,
+     "90% over worms": [
+      1.332,
+      7.359
+     ],
+     "all": {
+      "n": 156,
+      "p10": 0.899,
+      "p25": 1.165,
+      "p50": 2.248,
+      "p75": 8.808,
+      "p90": 18.315
+     }
+    },
+    "turn": {
+     "value": 22.5,
+     "90% over worms": [
+      16.6,
+      48.45
+     ],
+     "by reversal seconds": [
+      {
+       "seconds": [
+        0.5,
+        1.0
+       ],
+       "n": 11,
+       "p10": 2.3,
+       "p25": 8.45,
+       "p50": 12.9,
+       "p75": 19.85,
+       "p90": 38.1
+      },
+      {
+       "seconds": [
+        1.0,
+        1.5
+       ],
+       "n": 14,
+       "p10": 2.31,
+       "p25": 9.825,
+       "p50": 15.9,
+       "p75": 23.9,
+       "p90": 33.17
+      },
+      {
+       "seconds": [
+        1.5,
+        2.5
+       ],
+       "n": 17,
+       "p10": 10.1,
+       "p25": 28.3,
+       "p50": 43.3,
+       "p75": 80.8,
+       "p90": 134.92
+      },
+      {
+       "seconds": [
+        2.5,
+        99.0
+       ],
+       "n": 11,
+       "p10": 11.4,
+       "p25": 17.25,
+       "p50": 47.7,
+       "p75": 110.1,
+       "p90": 136.7
+      }
+     ],
+     "spearman with seconds": 0.42
+    },
+    "sharp turns per minute": {
+     "value": 0.935,
+     "90% over worms": [
+      0.534,
+      1.335
+     ],
+     "omega": 19,
+     "upsilon": 9
+    }
+   },
+   "between worms": {
+    "reversals per minute": {
+     "min": 1.88,
+     "median": 2.75,
+     "max": 6.3
+    },
+    "sharp turns per minute": {
+     "min": 0.3,
+     "median": 0.67,
+     "max": 2.0
+    },
+    "median forward speed": {
+     "min": 0.08,
+     "median": 0.156,
+     "max": 0.199
+    },
+    "length mm": {
+     "min": 1.058,
+     "median": 1.106,
+     "max": 1.318
+    }
+   }
+  }
+ },
+ "worms": {
+  "1033115": {
+   "split": "held",
+   "plate": {
+    "food": "no food",
+    "strain": "N2",
+    "strain description": "Schafer Lab N2 (Bristol, UK)",
+    "media": "NGM agar low peptone",
+    "arena mm": 35,
+    "habituation": "30m wait",
+    "stage": "adult",
+    "sex": "hermaphrodite",
+    "ventral side": "clockwise",
+    "recorded": "2010-04-28T10:29:35+01:00",
+    "tracker": "tracker_6",
+    "fps": 24.33
+   },
+   "minutes": 0.72,
+   "tracked minutes": 0.7,
+   "length mm": 1.367,
+   "share forward": 1.0,
+   "share backward": 0.0,
+   "share paused": 0.0,
+   "forward speed": {
+    "n": 993,
+    "p10": 0.131,
+    "p25": 0.156,
+    "p50": 0.182,
+    "p75": 0.208,
+    "p90": 0.226
+   },
+   "reverse speed": {
+    "n": 0
+   },
+   "reversals per minute": 0.0,
+   "reversal starts": 0,
+   "reversal seconds": {
+    "n": 0
+   },
+   "between reversals": {
+    "n": 0
+   },
+   "forward bout": {
+    "n": 0
+   },
+   "turn": {
+    "n": 0
+   },
+   "sharp turns per minute": 0.0,
+   "omega turns": 0,
+   "upsilon turns": 0,
+   "censored": {
+    "reversals": 0,
+    "forward bouts": 1,
+    "between reversals": 1
+   },
+   "reversals": []
+  },
+  "1033159": {
+   "split": "train",
+   "plate": {
+    "food": "no food",
+    "strain": "N2",
+    "strain description": "Schafer Lab N2 (Bristol, UK)",
+    "media": "NGM agar low peptone",
+    "arena mm": 35,
+    "habituation": "30m wait",
+    "stage": "adult",
+    "sex": "hermaphrodite",
+    "ventral side": "anticlockwise",
+    "recorded": "2010-04-27T11:24:25+01:00",
+    "tracker": "tracker_6",
+    "fps": 26.32
+   },
+   "minutes": 1.0,
+   "tracked minutes": 0.94,
+   "length mm": 1.201,
+   "share forward": 0.729,
+   "share backward": 0.195,
+   "share paused": 0.0,
+   "forward speed": {
+    "n": 1054,
+    "p10": 0.149,
+    "p25": 0.188,
+    "p50": 0.243,
+    "p75": 0.289,
+    "p90": 0.326
+   },
+   "reverse speed": {
+    "n": 286,
+    "p10": 0.208,
+    "p25": 0.317,
+    "p50": 0.354,
+    "p75": 0.383,
+    "p90": 0.435
+   },
+   "reversals per minute": 3.19,
+   "reversal starts": 3,
+   "reversal seconds": {
+    "n": 3,
+    "p10": 2.744,
+    "p25": 3.155,
+    "p50": 3.84,
+    "p75": 4.24,
+    "p90": 4.48
+   },
+   "between reversals": {
+    "n": 0
+   },
+   "forward bout": {
+    "n": 2,
+    "p10": 3.298,
+    "p25": 3.914,
+    "p50": 4.94,
+    "p75": 5.966,
+    "p90": 6.582
+   },
+   "turn": {
+    "n": 0
+   },
+   "sharp turns per minute": 3.0,
+   "omega turns": 3,
+   "upsilon turns": 0,
+   "censored": {
+    "reversals": 0,
+    "forward bouts": 2,
+    "between reversals": 7
+   },
+   "reversals": [
+    {
+     "start": 6.23,
+     "seconds": 3.84,
+     "turn": null
+    },
+    {
+     "start": 13.3,
+     "seconds": 2.47,
+     "turn": null
+    },
+    {
+     "start": 24.78,
+     "seconds": 4.64,
+     "turn": null
+    }
+   ]
+  },
+  "1033177": {
+   "split": "held",
+   "plate": {
+    "food": "no food",
+    "strain": "N2",
+    "strain description": "Schafer Lab N2 (Bristol, UK)",
+    "media": "NGM agar low peptone",
+    "arena mm": 35,
+    "habituation": "30m wait",
+    "stage": "adult",
+    "sex": "hermaphrodite",
+    "ventral side": "clockwise",
+    "recorded": "2010-04-27T11:26:00+01:00",
+    "tracker": "tracker_2",
+    "fps": 25.71
+   },
+   "minutes": 1.0,
+   "tracked minutes": 1.0,
+   "length mm": 1.149,
+   "share forward": 0.956,
+   "share backward": 0.032,
+   "share paused": 0.0,
+   "forward speed": {
+    "n": 1429,
+    "p10": 0.218,
+    "p25": 0.254,
+    "p50": 0.296,
+    "p75": 0.346,
+    "p90": 0.389
+   },
+   "reverse speed": {
+    "n": 50,
+    "p10": 0.175,
+    "p25": 0.24,
+    "p50": 0.281,
+    "p75": 0.313,
+    "p90": 0.373
+   },
+   "reversals per minute": 1.0,
+   "reversal starts": 1,
+   "reversal seconds": {
+    "n": 1,
+    "p10": 1.94,
+    "p25": 1.94,
+    "p50": 1.94,
+    "p75": 1.94,
+    "p90": 1.94
+   },
+   "between reversals": {
+    "n": 0
+   },
+   "forward bout": {
+    "n": 1,
+    "p10": 24.624,
+    "p25": 24.624,
+    "p50": 24.624,
+    "p75": 24.624,
+    "p90": 24.624
+   },
+   "turn": {
+    "n": 1,
+    "p10": 28.5,
+    "p25": 28.5,
+    "p50": 28.5,
+    "p75": 28.5,
+    "p90": 28.5
+   },
+   "sharp turns per minute": 1.0,
+   "omega turns": 1,
+   "upsilon turns": 0,
+   "censored": {
+    "reversals": 0,
+    "forward bouts": 2,
+    "between reversals": 2
+   },
+   "reversals": [
+    {
+     "start": 29.99,
+     "seconds": 1.94,
+     "turn": 28.5
+    }
+   ]
+  },
+  "1033189": {
+   "split": "train",
+   "plate": {
+    "food": "no food",
+    "strain": "N2",
+    "strain description": "Schafer Lab N2 (Bristol, UK)",
+    "media": "NGM agar low peptone",
+    "arena mm": 35,
+    "habituation": "30m wait",
+    "stage": "adult",
+    "sex": "hermaphrodite",
+    "ventral side": "anticlockwise",
+    "recorded": "2010-04-27T11:26:40+01:00",
+    "tracker": "tracker_8",
+    "fps": 25.58
+   },
+   "minutes": 0.92,
+   "tracked minutes": 0.86,
+   "length mm": 1.178,
+   "share forward": 0.971,
+   "share backward": 0.026,
+   "share paused": 0.0,
+   "forward speed": {
+    "n": 1263,
+    "p10": 0.181,
+    "p25": 0.221,
+    "p50": 0.266,
+    "p75": 0.299,
+    "p90": 0.333
+   },
+   "reverse speed": {
+    "n": 35,
+    "p10": 0.144,
+    "p25": 0.199,
+    "p50": 0.245,
+    "p75": 0.32,
+    "p90": 0.352
+   },
+   "reversals per minute": 1.16,
+   "reversal starts": 1,
+   "reversal seconds": {
+    "n": 1,
+    "p10": 1.37,
+    "p25": 1.37,
+    "p50": 1.37,
+    "p75": 1.37,
+    "p90": 1.37
+   },
+   "between reversals": {
+    "n": 0
+   },
+   "forward bout": {
+    "n": 0
+   },
+   "turn": {
+    "n": 1,
+    "p10": 24.7,
+    "p25": 24.7,
+    "p50": 24.7,
+    "p75": 24.7,
+    "p90": 24.7
+   },
+   "sharp turns per minute": 0.0,
+   "omega turns": 0,
+   "upsilon turns": 0,
+   "censored": {
+    "reversals": 0,
+    "forward bouts": 2,
+    "between reversals": 2
+   },
+   "reversals": [
+    {
+     "start": 25.14,
+     "seconds": 1.37,
+     "turn": 24.7
+    }
+   ]
+  },
+  "1033199": {
+   "split": "held",
+   "plate": {
+    "food": "no food",
+    "strain": "N2",
+    "strain description": "Schafer Lab N2 (Bristol, UK)",
+    "media": "NGM agar low peptone",
+    "arena mm": 35,
+    "habituation": "30m wait",
+    "stage": "adult",
+    "sex": "hermaphrodite",
+    "ventral side": "anticlockwise",
+    "recorded": "2010-04-27T11:24:45+01:00",
+    "tracker": "tracker_1",
+    "fps": 26.04
+   },
+   "minutes": 1.0,
+   "tracked minutes": 0.95,
+   "length mm": 1.192,
+   "share forward": 0.907,
+   "share backward": 0.066,
+   "share paused": 0.0,
+   "forward speed": {
+    "n": 1308,
+    "p10": 0.22,
+    "p25": 0.258,
+    "p50": 0.295,
+    "p75": 0.335,
+    "p90": 0.377
+   },
+   "reverse speed": {
+    "n": 99,
+    "p10": 0.142,
+    "p25": 0.237,
+    "p50": 0.302,
+    "p75": 0.357,
+    "p90": 0.379
+   },
+   "reversals per minute": 2.11,
+   "reversal starts": 2,
+   "reversal seconds": {
+    "n": 2,
+    "p10": 1.245,
+    "p25": 1.493,
+    "p50": 1.905,
+    "p75": 2.317,
+    "p90": 2.565
+   },
+   "between reversals": {
+    "n": 0
+   },
+   "forward bout": {
+    "n": 1,
+    "p10": 35.635,
+    "p25": 35.635,
+    "p50": 35.635,
+    "p75": 35.635,
+    "p90": 35.635
+   },
+   "turn": {
+    "n": 1,
+    "p10": 9.6,
+    "p25": 9.6,
+    "p50": 9.6,
+    "p75": 9.6,
+    "p90": 9.6
+   },
+   "sharp turns per minute": 2.0,
+   "omega turns": 2,
+   "upsilon turns": 0,
+   "censored": {
+    "reversals": 0,
+    "forward bouts": 3,
+    "between reversals": 5
+   },
+   "reversals": [
+    {
+     "start": 7.99,
+     "seconds": 2.73,
+     "turn": null
+    },
+    {
+     "start": 48.88,
+     "seconds": 1.08,
+     "turn": 9.6
+    }
+   ]
+  },
+  "1033201": {
+   "split": "train",
+   "plate": {
+    "food": "no food",
+    "strain": "N2",
+    "strain description": "Schafer Lab N2 (Bristol, UK)",
+    "media": "NGM agar low peptone",
+    "arena mm": 35,
+    "habituation": "30m wait",
+    "stage": "adult",
+    "sex": "hermaphrodite",
+    "ventral side": "anticlockwise",
+    "recorded": "2010-04-27T11:09:15+01:00",
+    "tracker": "tracker_2",
+    "fps": 25.71
+   },
+   "minutes": 1.0,
+   "tracked minutes": 0.99,
+   "length mm": 1.105,
+   "share forward": 0.748,
+   "share backward": 0.198,
+   "share paused": 0.0,
+   "forward speed": {
+    "n": 1125,
+    "p10": 0.185,
+    "p25": 0.218,
+    "p50": 0.258,
+    "p75": 0.299,
+    "p90": 0.333
+   },
+   "reverse speed": {
+    "n": 302,
+    "p10": 0.159,
+    "p25": 0.258,
+    "p50": 0.302,
+    "p75": 0.339,
+    "p90": 0.367
+   },
+   "reversals per minute": 4.04,
+   "reversal starts": 4,
+   "reversal seconds": {
+    "n": 4,
+    "p10": 1.791,
+    "p25": 2.092,
+    "p50": 3.095,
+    "p75": 3.94,
+    "p90": 3.958
+   },
+   "between reversals": {
+    "n": 2,
+    "p10": 2.556,
+    "p25": 3.297,
+    "p50": 4.532,
+    "p75": 5.767,
+    "p90": 6.508
+   },
+   "forward bout": {
+    "n": 3,
+    "p10": 2.295,
+    "p25": 3.287,
+    "p50": 4.94,
+    "p75": 5.816,
+    "p90": 6.341
+   },
+   "turn": {
+    "n": 1,
+    "p10": 61.9,
+    "p25": 61.9,
+    "p50": 61.9,
+    "p75": 61.9,
+    "p90": 61.9
+   },
+   "sharp turns per minute": 2.0,
+   "omega turns": 2,
+   "upsilon turns": 0,
+   "censored": {
+    "reversals": 0,
+    "forward bouts": 2,
+    "between reversals": 5
+   },
+   "reversals": [
+    {
+     "start": 1.71,
+     "seconds": 2.26,
+     "turn": null
+    },
+    {
+     "start": 6.03,
+     "seconds": 1.59,
+     "turn": null
+    },
+    {
+     "start": 14.12,
+     "seconds": 3.93,
+     "turn": 61.9
+    },
+    {
+     "start": 25.05,
+     "seconds": 3.97,
+     "turn": null
+    }
+   ]
+  },
+  "1033229": {
+   "split": "train",
+   "plate": {
+    "food": "no food",
+    "strain": "N2",
+    "strain description": "Schafer Lab N2 (Bristol, UK)",
+    "media": "NGM agar low peptone",
+    "arena mm": 35,
+    "habituation": "30m wait",
+    "stage": "adult",
+    "sex": "hermaphrodite",
+    "ventral side": "anticlockwise",
+    "recorded": "2010-04-27T11:27:00+01:00",
+    "tracker": "tracker_3",
+    "fps": 20.0
+   },
+   "minutes": 1.0,
+   "tracked minutes": 1.0,
+   "length mm": 1.142,
+   "share forward": 0.967,
+   "share backward": 0.0,
+   "share paused": 0.0,
+   "forward speed": {
+    "n": 1115,
+    "p10": 0.278,
+    "p25": 0.301,
+    "p50": 0.322,
+    "p75": 0.346,
+    "p90": 0.367
+   },
+   "reverse speed": {
+    "n": 0
+   },
+   "reversals per minute": 0.0,
+   "reversal starts": 0,
+   "reversal seconds": {
+    "n": 0
+   },
+   "between reversals": {
+    "n": 0
+   },
+   "forward bout": {
+    "n": 1,
+    "p10": 15.9,
+    "p25": 15.9,
+    "p50": 15.9,
+    "p75": 15.9,
+    "p90": 15.9
+   },
+   "turn": {
+    "n": 0
+   },
+   "sharp turns per minute": 0.0,
+   "omega turns": 0,
+   "upsilon turns": 0,
+   "censored": {
+    "reversals": 0,
+    "forward bouts": 2,
+    "between reversals": 3
+   },
+   "reversals": []
+  },
+  "1033285": {
+   "split": "train",
+   "plate": {
+    "food": "no food",
+    "strain": "N2",
+    "strain description": "Schafer Lab N2 (Bristol, UK)",
+    "media": "NGM agar low peptone",
+    "arena mm": 35,
+    "habituation": "30m wait",
+    "stage": "adult",
+    "sex": "hermaphrodite",
+    "ventral side": "anticlockwise",
+    "recorded": "2010-04-27T11:25:39+01:00",
+    "tracker": "tracker_7",
+    "fps": 25.64
+   },
+   "minutes": 1.0,
+   "tracked minutes": 1.0,
+   "length mm": 1.145,
+   "share forward": 0.834,
+   "share backward": 0.156,
+   "share paused": 0.0,
+   "forward speed": {
+    "n": 1248,
+    "p10": 0.223,
+    "p25": 0.286,
+    "p50": 0.339,
+    "p75": 0.384,
+    "p90": 0.421
+   },
+   "reverse speed": {
+    "n": 239,
+    "p10": 0.189,
+    "p25": 0.245,
+    "p50": 0.335,
+    "p75": 0.384,
+    "p90": 0.42
+   },
+   "reversals per minute": 3.0,
+   "reversal starts": 3,
+   "reversal seconds": {
+    "n": 3,
+    "p10": 2.352,
+    "p25": 2.61,
+    "p50": 3.04,
+    "p75": 3.585,
+    "p90": 3.912
+   },
+   "between reversals": {
+    "n": 2,
+    "p10": 8.069,
+    "p25": 10.696,
+    "p50": 15.074,
+    "p75": 19.451,
+    "p90": 22.078
+   },
+   "forward bout": {
+    "n": 2,
+    "p10": 7.87,
+    "p25": 10.491,
+    "p50": 14.859,
+    "p75": 19.227,
+    "p90": 21.848
+   },
+   "turn": {
+    "n": 3,
+    "p10": 117.4,
+    "p25": 138.85,
+    "p50": 174.6,
+    "p75": 175.15,
+    "p90": 175.48
+   },
+   "sharp turns per minute": 2.0,
+   "omega turns": 2,
+   "upsilon turns": 0,
+   "censored": {
+    "reversals": 0,
+    "forward bouts": 2,
+    "between reversals": 2
+   },
+   "reversals": [
+    {
+     "start": 7.53,
+     "seconds": 4.13,
+     "turn": 103.1
+    },
+    {
+     "start": 35.49,
+     "seconds": 2.18,
+     "turn": 174.6
+    },
+    {
+     "start": 43.99,
+     "seconds": 3.04,
+     "turn": 175.7
+    }
+   ]
+  },
+  "1033287": {
+   "split": "train",
+   "plate": {
+    "food": "no food",
+    "strain": "N2",
+    "strain description": "Schafer Lab N2 (Bristol, UK)",
+    "media": "NGM agar low peptone",
+    "arena mm": 35,
+    "habituation": "30m wait",
+    "stage": "adult",
+    "sex": "hermaphrodite",
+    "ventral side": "anticlockwise",
+    "recorded": "2010-04-27T11:12:10+01:00",
+    "tracker": "tracker_7",
+    "fps": 25.64
+   },
+   "minutes": 1.0,
+   "tracked minutes": 0.96,
+   "length mm": 1.176,
+   "share forward": 0.661,
+   "share backward": 0.233,
+   "share paused": 0.0,
+   "forward speed": {
+    "n": 955,
+    "p10": 0.15,
+    "p25": 0.197,
+    "p50": 0.249,
+    "p75": 0.291,
+    "p90": 0.331
+   },
+   "reverse speed": {
+    "n": 332,
+    "p10": 0.192,
+    "p25": 0.269,
+    "p50": 0.333,
+    "p75": 0.38,
+    "p90": 0.412
+   },
+   "reversals per minute": 6.25,
+   "reversal starts": 6,
+   "reversal seconds": {
+    "n": 6,
+    "p10": 1.135,
+    "p25": 1.778,
+    "p50": 2.22,
+    "p75": 2.873,
+    "p90": 3.335
+   },
+   "between reversals": {
+    "n": 3,
+    "p10": 3.752,
+    "p25": 4.407,
+    "p50": 5.499,
+    "p75": 6.689,
+    "p90": 7.402
+   },
+   "forward bout": {
+    "n": 5,
+    "p10": 2.902,
+    "p25": 5.148,
+    "p50": 5.187,
+    "p75": 7.605,
+    "p90": 12.191
+   },
+   "turn": {
+    "n": 2,
+    "p10": 43.18,
+    "p25": 65.5,
+    "p50": 102.7,
+    "p75": 139.9,
+    "p90": 162.22
+   },
+   "sharp turns per minute": 4.0,
+   "omega turns": 4,
+   "upsilon turns": 0,
+   "censored": {
+    "reversals": 0,
+    "forward bouts": 2,
+    "between reversals": 7
+   },
+   "reversals": [
+    {
+     "start": 2.5,
+     "seconds": 1.83,
+     "turn": null
+    },
+    {
+     "start": 11.43,
+     "seconds": 1.76,
+     "turn": null
+    },
+    {
+     "start": 16.5,
+     "seconds": 2.61,
+     "turn": 177.1
+    },
+    {
+     "start": 24.61,
+     "seconds": 0.51,
+     "turn": 28.3
+    },
+    {
+     "start": 32.99,
+     "seconds": 2.96,
+     "turn": null
+    },
+    {
+     "start": 53.35,
+     "seconds": 3.71,
+     "turn": null
+    }
+   ]
+  },
+  "1033289": {
+   "split": "train",
+   "plate": {
+    "food": "no food",
+    "strain": "N2",
+    "strain description": "Schafer Lab N2 (Bristol, UK)",
+    "media": "NGM agar low peptone",
+    "arena mm": 35,
+    "habituation": "30m wait",
+    "stage": "adult",
+    "sex": "hermaphrodite",
+    "ventral side": "clockwise",
+    "recorded": "2010-04-28T10:29:34+01:00",
+    "tracker": "tracker_1",
+    "fps": 24.63
+   },
+   "minutes": 0.33,
+   "tracked minutes": 0.31,
+   "length mm": 1.313,
+   "share forward": 1.0,
+   "share backward": 0.0,
+   "share paused": 0.0,
+   "forward speed": {
+    "n": 439,
+    "p10": 0.154,
+    "p25": 0.201,
+    "p50": 0.235,
+    "p75": 0.268,
+    "p90": 0.293
+   },
+   "reverse speed": {
+    "n": 0
+   },
+   "reversals per minute": 0.0,
+   "reversal starts": 0,
+   "reversal seconds": {
+    "n": 0
+   },
+   "between reversals": {
+    "n": 0
+   },
+   "forward bout": {
+    "n": 0
+   },
+   "turn": {
+    "n": 0
+   },
+   "sharp turns per minute": 0.0,
+   "omega turns": 0,
+   "upsilon turns": 0,
+   "censored": {
+    "reversals": 0,
+    "forward bouts": 1,
+    "between reversals": 1
+   },
+   "reversals": []
+  },
+  "1033297": {
+   "split": "train",
+   "plate": {
+    "food": "no food",
+    "strain": "N2",
+    "strain description": "Schafer Lab N2 (Bristol, UK)",
+    "media": "NGM agar low peptone",
+    "arena mm": 35,
+    "habituation": "30m wait",
+    "stage": "adult",
+    "sex": "hermaphrodite",
+    "ventral side": "clockwise",
+    "recorded": "2010-04-28T10:35:23+01:00",
+    "tracker": "tracker_5",
+    "fps": 25.77
+   },
+   "minutes": 0.74,
+   "tracked minutes": 0.67,
+   "length mm": 1.075,
+   "share forward": 1.0,
+   "share backward": 0.0,
+   "share paused": 0.0,
+   "forward speed": {
+    "n": 1008,
+    "p10": 0.21,
+    "p25": 0.255,
+    "p50": 0.299,
+    "p75": 0.343,
+    "p90": 0.378
+   },
+   "reverse speed": {
+    "n": 0
+   },
+   "reversals per minute": 0.0,
+   "reversal starts": 0,
+   "reversal seconds": {
+    "n": 0
+   },
+   "between reversals": {
+    "n": 0
+   },
+   "forward bout": {
+    "n": 0
+   },
+   "turn": {
+    "n": 0
+   },
+   "sharp turns per minute": 2.7,
+   "omega turns": 0,
+   "upsilon turns": 2,
+   "censored": {
+    "reversals": 0,
+    "forward bouts": 1,
+    "between reversals": 1
+   },
+   "reversals": []
+  },
+  "1033327": {
+   "split": "train",
+   "plate": {
+    "food": "no food",
+    "strain": "N2",
+    "strain description": "Schafer Lab N2 (Bristol, UK)",
+    "media": "NGM agar low peptone",
+    "arena mm": 35,
+    "habituation": "30m wait",
+    "stage": "adult",
+    "sex": "hermaphrodite",
+    "ventral side": "clockwise",
+    "recorded": "2010-04-28T10:34:25+01:00",
+    "tracker": "tracker_1",
+    "fps": 27.4
+   },
+   "minutes": 0.39,
+   "tracked minutes": 0.39,
+   "length mm": 1.311,
+   "share forward": 1.0,
+   "share backward": 0.0,
+   "share paused": 0.0,
+   "forward speed": {
+    "n": 612,
+    "p10": 0.2,
+    "p25": 0.224,
+    "p50": 0.259,
+    "p75": 0.295,
+    "p90": 0.319
+   },
+   "reverse speed": {
+    "n": 0
+   },
+   "reversals per minute": 0.0,
+   "reversal starts": 0,
+   "reversal seconds": {
+    "n": 0
+   },
+   "between reversals": {
+    "n": 0
+   },
+   "forward bout": {
+    "n": 0
+   },
+   "turn": {
+    "n": 0
+   },
+   "sharp turns per minute": 2.56,
+   "omega turns": 1,
+   "upsilon turns": 0,
+   "censored": {
+    "reversals": 0,
+    "forward bouts": 1,
+    "between reversals": 1
+   },
+   "reversals": []
+  },
+  "1006510": {
+   "split": "held",
+   "plate": {
+    "food": "OP50",
+    "strain": "N2",
+    "strain description": "Schafer Lab N2 (Bristol, UK)",
+    "media": "NGM agar low peptone",
+    "arena mm": 35,
+    "habituation": "30m wait",
+    "stage": "adult",
+    "sex": "hermaphrodite",
+    "ventral side": "anticlockwise",
+    "recorded": "2014-12-08T11:39:46+00:00",
+    "tracker": "tracker_4",
+    "fps": 30.03
+   },
+   "minutes": 14.98,
+   "tracked minutes": 14.92,
+   "length mm": 1.058,
+   "share forward": 0.383,
+   "share backward": 0.093,
+   "share paused": 0.396,
+   "forward speed": {
+    "n": 10270,
+    "p10": 0.054,
+    "p25": 0.075,
+    "p50": 0.118,
+    "p75": 0.168,
+    "p90": 0.198
+   },
+   "reverse speed": {
+    "n": 2504,
+    "p10": 0.057,
+    "p25": 0.08,
+    "p50": 0.129,
+    "p75": 0.202,
+    "p90": 0.265
+   },
+   "reversals per minute": 2.75,
+   "reversal starts": 41,
+   "reversal seconds": {
+    "n": 41,
+    "p10": 0.93,
+    "p25": 1.03,
+    "p50": 1.6,
+    "p75": 2.23,
+    "p90": 3.8
+   },
+   "between reversals": {
+    "n": 37,
+    "p10": 2.125,
+    "p25": 5.361,
+    "p50": 10.922,
+    "p75": 27.04,
+    "p90": 43.237
+   },
+   "forward bout": {
+    "n": 82,
+    "p10": 0.869,
+    "p25": 1.041,
+    "p50": 1.332,
+    "p75": 2.256,
+    "p90": 9.038
+   },
+   "turn": {
+    "n": 29,
+    "p10": 2.72,
+    "p25": 11.4,
+    "p50": 16.6,
+    "p75": 27.5,
+    "p90": 40.36
+   },
+   "sharp turns per minute": 0.53,
+   "omega turns": 4,
+   "upsilon turns": 4,
+   "censored": {
+    "reversals": 0,
+    "forward bouts": 2,
+    "between reversals": 8
+   },
+   "reversals": [
+    {
+     "start": 2.53,
+     "seconds": 1.8,
+     "turn": 39.8
+    },
+    {
+     "start": 76.86,
+     "seconds": 3.8,
+     "turn": null
+    },
+    {
+     "start": 85.35,
+     "seconds": 5.99,
+     "turn": null
+    },
+    {
+     "start": 99.4,
+     "seconds": 1.23,
+     "turn": 25.6
+    },
+    {
+     "start": 115.75,
+     "seconds": 2.2,
+     "turn": 28.3
+    },
+    {
+     "start": 124.71,
+     "seconds": 2.1,
+     "turn": 39.9
+    },
+    {
+     "start": 136.23,
+     "seconds": 0.97,
+     "turn": 41.4
+    },
+    {
+     "start": 148.85,
+     "seconds": 1.03,
+     "turn": null
+    },
+    {
+     "start": 154.28,
+     "seconds": 2.2,
+     "turn": 55.3
+    },
+    {
+     "start": 164.14,
+     "seconds": 1.17,
+     "turn": 27.5
+    },
+    {
+     "start": 187.68,
+     "seconds": 5.19,
+     "turn": 11.4
+    },
+    {
+     "start": 198.13,
+     "seconds": 3.5,
+     "turn": 123.5
+    },
+    {
+     "start": 206.99,
+     "seconds": 1.8,
+     "turn": null
+    },
+    {
+     "start": 216.45,
+     "seconds": 2.33,
+     "turn": null
+    },
+    {
+     "start": 299.1,
+     "seconds": 1.03,
+     "turn": 2.8
+    },
+    {
+     "start": 308.56,
+     "seconds": 2.03,
+     "turn": 12.3
+    },
+    {
+     "start": 311.99,
+     "seconds": 1.6,
+     "turn": null
+    },
+    {
+     "start": 340.63,
+     "seconds": 1.86,
+     "turn": 7.7
+    },
+    {
+     "start": 348.55,
+     "seconds": 1.83,
+     "turn": 2.4
+    },
+    {
+     "start": 388.21,
+     "seconds": 1.13,
+     "turn": 15.3
+    },
+    {
+     "start": 400.27,
+     "seconds": 1.1,
+     "turn": 18.8
+    },
+    {
+     "start": 429.6,
+     "seconds": 1.2,
+     "turn": 2.1
+    },
+    {
+     "start": 436.03,
+     "seconds": 1.1,
+     "turn": 9.4
+    },
+    {
+     "start": 472.06,
+     "seconds": 3.3,
+     "turn": null
+    },
+    {
+     "start": 477.72,
+     "seconds": 0.97,
+     "turn": 21.9
+    },
+    {
+     "start": 521.94,
+     "seconds": 0.93,
+     "turn": 17.8
+    },
+    {
+     "start": 575.06,
+     "seconds": 3.73,
+     "turn": 12.0
+    },
+    {
+     "start": 587.38,
+     "seconds": 4.93,
+     "turn": 22.5
+    },
+    {
+     "start": 605.66,
+     "seconds": 1.43,
+     "turn": 16.5
+    },
+    {
+     "start": 619.71,
+     "seconds": 2.23,
+     "turn": null
+    },
+    {
+     "start": 623.18,
+     "seconds": 3.53,
+     "turn": null
+    },
+    {
+     "start": 634.46,
+     "seconds": 0.73,
+     "turn": 16.6
+    },
+    {
+     "start": 652.08,
+     "seconds": 0.93,
+     "turn": 12.9
+    },
+    {
+     "start": 762.7,
+     "seconds": 0.9,
+     "turn": 2.3
+    },
+    {
+     "start": 780.42,
+     "seconds": 0.93,
+     "turn": 10.3
+    },
+    {
+     "start": 796.8,
+     "seconds": 1.0,
+     "turn": 18.4
+    },
+    {
+     "start": 803.56,
+     "seconds": 4.63,
+     "turn": 40.1
+    },
+    {
+     "start": 851.41,
+     "seconds": 0.73,
+     "turn": null
+    },
+    {
+     "start": 853.91,
+     "seconds": 2.2,
+     "turn": null
+    },
+    {
+     "start": 892.44,
+     "seconds": 1.43,
+     "turn": 11.8
+    },
+    {
+     "start": 894.84,
+     "seconds": 0.8,
+     "turn": null
+    }
+   ]
+  },
+  "1011911": {
+   "split": "train",
+   "plate": {
+    "food": "OP50",
+    "strain": "N2",
+    "strain description": "Schafer Lab N2 (Bristol, UK)",
+    "media": "NGM agar low peptone",
+    "arena mm": 35,
+    "habituation": "30m wait",
+    "stage": "adult",
+    "sex": "hermaphrodite",
+    "ventral side": "anticlockwise",
+    "recorded": "2011-04-11T16:40:00+01:00",
+    "tracker": "tracker_4",
+    "fps": 30.03
+   },
+   "minutes": 23.47,
+   "tracked minutes": 10.66,
+   "length mm": 1.063,
+   "share forward": 0.506,
+   "share backward": 0.095,
+   "share paused": 0.308,
+   "forward speed": {
+    "n": 9659,
+    "p10": 0.056,
+    "p25": 0.079,
+    "p50": 0.123,
+    "p75": 0.168,
+    "p90": 0.203
+   },
+   "reverse speed": {
+    "n": 1815,
+    "p10": 0.059,
+    "p25": 0.086,
+    "p50": 0.126,
+    "p75": 0.212,
+    "p90": 0.307
+   },
+   "reversals per minute": 3.38,
+   "reversal starts": 36,
+   "reversal seconds": {
+    "n": 36,
+    "p10": 0.83,
+    "p25": 1.135,
+    "p50": 1.33,
+    "p75": 2.037,
+    "p90": 2.865
+   },
+   "between reversals": {
+    "n": 32,
+    "p10": 2.141,
+    "p25": 5.078,
+    "p50": 11.072,
+    "p75": 17.025,
+    "p90": 26.82
+   },
+   "forward bout": {
+    "n": 73,
+    "p10": 0.846,
+    "p25": 1.166,
+    "p50": 2.697,
+    "p75": 5.195,
+    "p90": 8.745
+   },
+   "turn": {
+    "n": 26,
+    "p10": 2.95,
+    "p25": 10.4,
+    "p50": 21.95,
+    "p75": 33.4,
+    "p90": 55.85
+   },
+   "sharp turns per minute": 0.3,
+   "omega turns": 6,
+   "upsilon turns": 1,
+   "censored": {
+    "reversals": 0,
+    "forward bouts": 2,
+    "between reversals": 11
+   },
+   "reversals": [
+    {
+     "start": 13.45,
+     "seconds": 1.2,
+     "turn": 23.5
+    },
+    {
+     "start": 19.75,
+     "seconds": 1.7,
+     "turn": 32.5
+    },
+    {
+     "start": 43.16,
+     "seconds": 0.73,
+     "turn": 16.4
+    },
+    {
+     "start": 60.41,
+     "seconds": 1.2,
+     "turn": 45.5
+    },
+    {
+     "start": 70.9,
+     "seconds": 1.67,
+     "turn": 23.5
+    },
+    {
+     "start": 81.65,
+     "seconds": 1.33,
+     "turn": null
+    },
+    {
+     "start": 84.38,
+     "seconds": 1.17,
+     "turn": null
+    },
+    {
+     "start": 87.65,
+     "seconds": 1.67,
+     "turn": 33.7
+    },
+    {
+     "start": 120.45,
+     "seconds": 2.43,
+     "turn": null
+    },
+    {
+     "start": 126.91,
+     "seconds": 2.0,
+     "turn": 27.5
+    },
+    {
+     "start": 155.24,
+     "seconds": 1.17,
+     "turn": 2.2
+    },
+    {
+     "start": 194.01,
+     "seconds": 2.3,
+     "turn": 35.0
+    },
+    {
+     "start": 212.39,
+     "seconds": 0.97,
+     "turn": 1.9
+    },
+    {
+     "start": 237.33,
+     "seconds": 2.7,
+     "turn": 12.5
+    },
+    {
+     "start": 247.09,
+     "seconds": 2.06,
+     "turn": 15.2
+    },
+    {
+     "start": 267.7,
+     "seconds": 1.2,
+     "turn": 3.7
+    },
+    {
+     "start": 283.58,
+     "seconds": 1.23,
+     "turn": null
+    },
+    {
+     "start": 286.55,
+     "seconds": 2.03,
+     "turn": null
+    },
+    {
+     "start": 302.7,
+     "seconds": 1.33,
+     "turn": 29.4
+    },
+    {
+     "start": 304.6,
+     "seconds": 0.83,
+     "turn": null
+    },
+    {
+     "start": 316.88,
+     "seconds": 0.83,
+     "turn": 0.5
+    },
+    {
+     "start": 330.77,
+     "seconds": 1.17,
+     "turn": 9.7
+    },
+    {
+     "start": 342.42,
+     "seconds": 1.17,
+     "turn": 4.4
+    },
+    {
+     "start": 348.62,
+     "seconds": 0.97,
+     "turn": 5.7
+    },
+    {
+     "start": 360.27,
+     "seconds": 1.5,
+     "turn": null
+    },
+    {
+     "start": 364.3,
+     "seconds": 3.03,
+     "turn": 44.4
+    },
+    {
+     "start": 382.58,
+     "seconds": 3.16,
+     "turn": 101.6
+    },
+    {
+     "start": 396.04,
+     "seconds": 0.8,
+     "turn": 29.3
+    },
+    {
+     "start": 460.41,
+     "seconds": 1.6,
+     "turn": null
+    },
+    {
+     "start": 496.64,
+     "seconds": 0.87,
+     "turn": 20.4
+    },
+    {
+     "start": 504.23,
+     "seconds": 0.73,
+     "turn": 17.7
+    },
+    {
+     "start": 519.38,
+     "seconds": 2.7,
+     "turn": null
+    },
+    {
+     "start": 526.34,
+     "seconds": 3.1,
+     "turn": 162.6
+    },
+    {
+     "start": 590.51,
+     "seconds": 1.9,
+     "turn": 14.0
+    },
+    {
+     "start": 619.28,
+     "seconds": 1.03,
+     "turn": 66.2
+    },
+    {
+     "start": 656.84,
+     "seconds": 5.16,
+     "turn": null
+    }
+   ]
+  },
+  "1015707": {
+   "split": "train",
+   "plate": {
+    "food": "OP50",
+    "strain": "N2",
+    "strain description": "Schafer Lab N2 (Bristol, UK)",
+    "media": "NGM agar low peptone",
+    "arena mm": 35,
+    "habituation": "30m wait",
+    "stage": "adult",
+    "sex": "hermaphrodite",
+    "ventral side": "anticlockwise",
+    "recorded": "2010-10-15T15:36:54+01:00",
+    "tracker": "tracker_7",
+    "fps": 30.03
+   },
+   "minutes": 14.98,
+   "tracked minutes": 14.92,
+   "length mm": 1.069,
+   "share forward": 0.418,
+   "share backward": 0.152,
+   "share paused": 0.27,
+   "forward speed": {
+    "n": 11216,
+    "p10": 0.047,
+    "p25": 0.061,
+    "p50": 0.08,
+    "p75": 0.103,
+    "p90": 0.127
+   },
+   "reverse speed": {
+    "n": 4081,
+    "p10": 0.056,
+    "p25": 0.078,
+    "p50": 0.118,
+    "p75": 0.169,
+    "p90": 0.209
+   },
+   "reversals per minute": 6.3,
+   "reversal starts": 94,
+   "reversal seconds": {
+    "n": 94,
+    "p10": 0.709,
+    "p25": 0.94,
+    "p50": 1.285,
+    "p75": 1.823,
+    "p90": 2.288
+   },
+   "between reversals": {
+    "n": 89,
+    "p10": 0.753,
+    "p25": 3.03,
+    "p50": 5.994,
+    "p75": 11.955,
+    "p90": 16.81
+   },
+   "forward bout": {
+    "n": 162,
+    "p10": 0.799,
+    "p25": 1.107,
+    "p50": 1.732,
+    "p75": 2.564,
+    "p90": 4.426
+   },
+   "turn": {
+    "n": 54,
+    "p10": 2.3,
+    "p25": 7.7,
+    "p50": 18.15,
+    "p75": 25.575,
+    "p90": 33.04
+   },
+   "sharp turns per minute": 0.67,
+   "omega turns": 8,
+   "upsilon turns": 2,
+   "censored": {
+    "reversals": 0,
+    "forward bouts": 1,
+    "between reversals": 10
+   },
+   "reversals": [
+    {
+     "start": 7.96,
+     "seconds": 1.1,
+     "turn": 2.0
+    },
+    {
+     "start": 19.95,
+     "seconds": 3.03,
+     "turn": 12.7
+    },
+    {
+     "start": 30.54,
+     "seconds": 1.83,
+     "turn": 29.9
+    },
+    {
+     "start": 33.6,
+     "seconds": 1.63,
+     "turn": null
+    },
+    {
+     "start": 58.41,
+     "seconds": 1.23,
+     "turn": null
+    },
+    {
+     "start": 63.0,
+     "seconds": 0.67,
+     "turn": null
+    },
+    {
+     "start": 67.5,
+     "seconds": 1.53,
+     "turn": 8.7
+    },
+    {
+     "start": 81.49,
+     "seconds": 0.67,
+     "turn": 4.0
+    },
+    {
+     "start": 88.15,
+     "seconds": 0.9,
+     "turn": null
+    },
+    {
+     "start": 93.04,
+     "seconds": 1.47,
+     "turn": 24.1
+    },
+    {
+     "start": 113.62,
+     "seconds": 1.13,
+     "turn": 10.3
+    },
+    {
+     "start": 130.07,
+     "seconds": 0.87,
+     "turn": 0.9
+    },
+    {
+     "start": 136.93,
+     "seconds": 1.53,
+     "turn": null
+    },
+    {
+     "start": 140.89,
+     "seconds": 0.97,
+     "turn": 20.6
+    },
+    {
+     "start": 153.35,
+     "seconds": 1.07,
+     "turn": 41.8
+    },
+    {
+     "start": 160.31,
+     "seconds": 1.8,
+     "turn": 20.6
+    },
+    {
+     "start": 182.02,
+     "seconds": 1.27,
+     "turn": 1.7
+    },
+    {
+     "start": 188.61,
+     "seconds": 1.83,
+     "turn": 24.4
+    },
+    {
+     "start": 207.06,
+     "seconds": 0.93,
+     "turn": 18.6
+    },
+    {
+     "start": 222.94,
+     "seconds": 2.06,
+     "turn": 32.3
+    },
+    {
+     "start": 232.07,
+     "seconds": 1.7,
+     "turn": 16.8
+    },
+    {
+     "start": 247.35,
+     "seconds": 1.76,
+     "turn": 7.6
+    },
+    {
+     "start": 264.6,
+     "seconds": 1.07,
+     "turn": 24.6
+    },
+    {
+     "start": 275.12,
+     "seconds": 2.13,
+     "turn": 44.1
+    },
+    {
+     "start": 288.78,
+     "seconds": 2.83,
+     "turn": null
+    },
+    {
+     "start": 296.24,
+     "seconds": 2.5,
+     "turn": 15.6
+    },
+    {
+     "start": 310.69,
+     "seconds": 2.86,
+     "turn": 25.9
+    },
+    {
+     "start": 313.85,
+     "seconds": 1.63,
+     "turn": null
+    },
+    {
+     "start": 327.84,
+     "seconds": 3.73,
+     "turn": 24.5
+    },
+    {
+     "start": 356.04,
+     "seconds": 2.16,
+     "turn": 12.6
+    },
+    {
+     "start": 358.64,
+     "seconds": 0.77,
+     "turn": null
+    },
+    {
+     "start": 360.34,
+     "seconds": 0.7,
+     "turn": null
+    },
+    {
+     "start": 367.87,
+     "seconds": 1.83,
+     "turn": null
+    },
+    {
+     "start": 383.18,
+     "seconds": 1.2,
+     "turn": 16.8
+    },
+    {
+     "start": 402.23,
+     "seconds": 1.63,
+     "turn": 15.6
+    },
+    {
+     "start": 410.12,
+     "seconds": 1.96,
+     "turn": 22.0
+    },
+    {
+     "start": 427.21,
+     "seconds": 1.2,
+     "turn": 0.1
+    },
+    {
+     "start": 429.94,
+     "seconds": 1.2,
+     "turn": null
+    },
+    {
+     "start": 448.12,
+     "seconds": 0.9,
+     "turn": null
+    },
+    {
+     "start": 452.48,
+     "seconds": 2.73,
+     "turn": 21.5
+    },
+    {
+     "start": 473.99,
+     "seconds": 1.13,
+     "turn": null
+    },
+    {
+     "start": 475.66,
+     "seconds": 1.23,
+     "turn": null
+    },
+    {
+     "start": 477.92,
+     "seconds": 1.3,
+     "turn": null
+    },
+    {
+     "start": 490.74,
+     "seconds": 1.0,
+     "turn": null
+    },
+    {
+     "start": 495.74,
+     "seconds": 2.26,
+     "turn": 27.7
+    },
+    {
+     "start": 508.46,
+     "seconds": 2.1,
+     "turn": 1.3
+    },
+    {
+     "start": 511.25,
+     "seconds": 0.97,
+     "turn": null
+    },
+    {
+     "start": 525.67,
+     "seconds": 2.93,
+     "turn": 3.8
+    },
+    {
+     "start": 545.39,
+     "seconds": 0.93,
+     "turn": 17.0
+    },
+    {
+     "start": 551.61,
+     "seconds": 2.16,
+     "turn": 11.6
+    },
+    {
+     "start": 573.63,
+     "seconds": 1.03,
+     "turn": null
+    },
+    {
+     "start": 577.42,
+     "seconds": 1.07,
+     "turn": 28.5
+    },
+    {
+     "start": 590.41,
+     "seconds": 1.07,
+     "turn": 32.9
+    },
+    {
+     "start": 591.74,
+     "seconds": 0.67,
+     "turn": null
+    },
+    {
+     "start": 603.76,
+     "seconds": 1.63,
+     "turn": 10.1
+    },
+    {
+     "start": 620.28,
+     "seconds": 0.67,
+     "turn": 19.6
+    },
+    {
+     "start": 636.06,
+     "seconds": 0.87,
+     "turn": 28.9
+    },
+    {
+     "start": 637.69,
+     "seconds": 0.57,
+     "turn": null
+    },
+    {
+     "start": 642.92,
+     "seconds": 0.87,
+     "turn": 17.7
+    },
+    {
+     "start": 648.88,
+     "seconds": 1.63,
+     "turn": 20.3
+    },
+    {
+     "start": 650.85,
+     "seconds": 0.6,
+     "turn": null
+    },
+    {
+     "start": 656.68,
+     "seconds": 1.37,
+     "turn": 28.2
+    },
+    {
+     "start": 663.07,
+     "seconds": 1.4,
+     "turn": null
+    },
+    {
+     "start": 668.53,
+     "seconds": 2.53,
+     "turn": null
+    },
+    {
+     "start": 682.85,
+     "seconds": 0.6,
+     "turn": null
+    },
+    {
+     "start": 686.11,
+     "seconds": 0.7,
+     "turn": 7.4
+    },
+    {
+     "start": 691.94,
+     "seconds": 1.93,
+     "turn": null
+    },
+    {
+     "start": 696.5,
+     "seconds": 1.4,
+     "turn": null
+    },
+    {
+     "start": 701.2,
+     "seconds": 1.5,
+     "turn": 67.4
+    },
+    {
+     "start": 710.02,
+     "seconds": 0.97,
+     "turn": 33.1
+    },
+    {
+     "start": 718.81,
+     "seconds": 1.8,
+     "turn": null
+    },
+    {
+     "start": 723.24,
+     "seconds": 1.66,
+     "turn": 46.4
+    },
+    {
+     "start": 730.17,
+     "seconds": 2.3,
+     "turn": null
+    },
+    {
+     "start": 743.82,
+     "seconds": 1.86,
+     "turn": null
+    },
+    {
+     "start": 747.85,
+     "seconds": 1.0,
+     "turn": null
+    },
+    {
+     "start": 752.21,
+     "seconds": 0.77,
+     "turn": 54.1
+    },
+    {
+     "start": 760.44,
+     "seconds": 2.73,
+     "turn": null
+    },
+    {
+     "start": 773.53,
+     "seconds": 0.73,
+     "turn": null
+    },
+    {
+     "start": 778.82,
+     "seconds": 0.9,
+     "turn": null
+    },
+    {
+     "start": 780.39,
+     "seconds": 0.7,
+     "turn": null
+    },
+    {
+     "start": 782.38,
+     "seconds": 1.2,
+     "turn": null
+    },
+    {
+     "start": 784.15,
+     "seconds": 1.3,
+     "turn": null
+    },
+    {
+     "start": 799.5,
+     "seconds": 1.8,
+     "turn": null
+    },
+    {
+     "start": 804.33,
+     "seconds": 1.1,
+     "turn": 4.7
+    },
+    {
+     "start": 812.05,
+     "seconds": 2.06,
+     "turn": 19.9
+    },
+    {
+     "start": 814.52,
+     "seconds": 1.17,
+     "turn": null
+    },
+    {
+     "start": 825.44,
+     "seconds": 1.07,
+     "turn": 8.0
+    },
+    {
+     "start": 843.42,
+     "seconds": 1.33,
+     "turn": 4.1
+    },
+    {
+     "start": 850.91,
+     "seconds": 0.77,
+     "turn": 1.6
+    },
+    {
+     "start": 857.34,
+     "seconds": 1.73,
+     "turn": null
+    },
+    {
+     "start": 862.47,
+     "seconds": 0.83,
+     "turn": 3.0
+    },
+    {
+     "start": 873.63,
+     "seconds": 0.93,
+     "turn": 23.2
+    },
+    {
+     "start": 883.52,
+     "seconds": 1.66,
+     "turn": null
+    },
+    {
+     "start": 887.58,
+     "seconds": 1.93,
+     "turn": 5.4
+    }
+   ]
+  },
+  "1022012": {
+   "split": "held",
+   "plate": {
+    "food": "OP50",
+    "strain": "N2",
+    "strain description": "Schafer Lab N2 (Bristol, UK)",
+    "media": "NGM agar low peptone",
+    "arena mm": 35,
+    "habituation": "30m wait",
+    "stage": "adult",
+    "sex": "hermaphrodite",
+    "ventral side": "anticlockwise",
+    "recorded": "2011-04-13T11:54:46+01:00",
+    "tracker": "tracker_6",
+    "fps": 30.03
+   },
+   "minutes": 14.98,
+   "tracked minutes": 14.89,
+   "length mm": 1.106,
+   "share forward": 0.833,
+   "share backward": 0.075,
+   "share paused": 0.039,
+   "forward speed": {
+    "n": 22319,
+    "p10": 0.1,
+    "p25": 0.149,
+    "p50": 0.194,
+    "p75": 0.24,
+    "p90": 0.281
+   },
+   "reverse speed": {
+    "n": 2004,
+    "p10": 0.091,
+    "p25": 0.159,
+    "p50": 0.26,
+    "p75": 0.345,
+    "p90": 0.394
+   },
+   "reversals per minute": 2.62,
+   "reversal starts": 39,
+   "reversal seconds": {
+    "n": 39,
+    "p10": 0.656,
+    "p25": 1.08,
+    "p50": 1.53,
+    "p75": 2.18,
+    "p90": 2.85
+   },
+   "between reversals": {
+    "n": 29,
+    "p10": 1.998,
+    "p25": 6.86,
+    "p50": 17.849,
+    "p75": 35.631,
+    "p90": 45.927
+   },
+   "forward bout": {
+    "n": 74,
+    "p10": 1.132,
+    "p25": 2.539,
+    "p50": 7.359,
+    "p75": 12.779,
+    "p90": 23.223
+   },
+   "turn": {
+    "n": 24,
+    "p10": 3.67,
+    "p25": 11.55,
+    "p50": 48.45,
+    "p75": 102.8,
+    "p90": 138.94
+   },
+   "sharp turns per minute": 1.34,
+   "omega turns": 15,
+   "upsilon turns": 5,
+   "censored": {
+    "reversals": 0,
+    "forward bouts": 2,
+    "between reversals": 20
+   },
+   "reversals": [
+    {
+     "start": 3.56,
+     "seconds": 0.83,
+     "turn": null
+    },
+    {
+     "start": 6.73,
+     "seconds": 1.3,
+     "turn": 1.7
+    },
+    {
+     "start": 28.44,
+     "seconds": 0.6,
+     "turn": 9.8
+    },
+    {
+     "start": 56.41,
+     "seconds": 1.0,
+     "turn": 35.6
+    },
+    {
+     "start": 75.56,
+     "seconds": 1.5,
+     "turn": 11.7
+    },
+    {
+     "start": 94.9,
+     "seconds": 2.4,
+     "turn": null
+    },
+    {
+     "start": 100.63,
+     "seconds": 1.3,
+     "turn": null
+    },
+    {
+     "start": 112.22,
+     "seconds": 1.13,
+     "turn": 121.1
+    },
+    {
+     "start": 148.98,
+     "seconds": 0.7,
+     "turn": 2.2
+    },
+    {
+     "start": 158.11,
+     "seconds": 1.9,
+     "turn": 53.7
+    },
+    {
+     "start": 166.87,
+     "seconds": 2.83,
+     "turn": 96.7
+    },
+    {
+     "start": 215.05,
+     "seconds": 3.16,
+     "turn": 136.7
+    },
+    {
+     "start": 240.56,
+     "seconds": 1.76,
+     "turn": 139.9
+    },
+    {
+     "start": 315.15,
+     "seconds": 0.53,
+     "turn": 7.1
+    },
+    {
+     "start": 354.28,
+     "seconds": 1.53,
+     "turn": 131.6
+    },
+    {
+     "start": 392.14,
+     "seconds": 4.13,
+     "turn": 147.0
+    },
+    {
+     "start": 418.58,
+     "seconds": 1.03,
+     "turn": 11.1
+    },
+    {
+     "start": 420.21,
+     "seconds": 0.6,
+     "turn": null
+    },
+    {
+     "start": 431.47,
+     "seconds": 1.6,
+     "turn": 80.8
+    },
+    {
+     "start": 482.85,
+     "seconds": 2.63,
+     "turn": 49.2
+    },
+    {
+     "start": 532.53,
+     "seconds": 0.67,
+     "turn": null
+    },
+    {
+     "start": 538.13,
+     "seconds": 1.6,
+     "turn": null
+    },
+    {
+     "start": 551.91,
+     "seconds": 2.73,
+     "turn": null
+    },
+    {
+     "start": 577.66,
+     "seconds": 1.83,
+     "turn": 36.2
+    },
+    {
+     "start": 590.34,
+     "seconds": 2.0,
+     "turn": 43.3
+    },
+    {
+     "start": 605.79,
+     "seconds": 1.47,
+     "turn": null
+    },
+    {
+     "start": 611.05,
+     "seconds": 1.37,
+     "turn": null
+    },
+    {
+     "start": 645.32,
+     "seconds": 2.06,
+     "turn": 84.1
+    },
+    {
+     "start": 675.06,
+     "seconds": 0.6,
+     "turn": 38.1
+    },
+    {
+     "start": 676.22,
+     "seconds": 1.37,
+     "turn": null
+    },
+    {
+     "start": 691.41,
+     "seconds": 1.9,
+     "turn": 59.5
+    },
+    {
+     "start": 741.52,
+     "seconds": 2.93,
+     "turn": 0.6
+    },
+    {
+     "start": 752.45,
+     "seconds": 2.3,
+     "turn": null
+    },
+    {
+     "start": 764.6,
+     "seconds": 1.17,
+     "turn": null
+    },
+    {
+     "start": 766.43,
+     "seconds": 0.93,
+     "turn": null
+    },
+    {
+     "start": 780.55,
+     "seconds": 2.83,
+     "turn": null
+    },
+    {
+     "start": 810.12,
+     "seconds": 1.4,
+     "turn": null
+    },
+    {
+     "start": 842.49,
+     "seconds": 1.76,
+     "turn": 139.9
+    },
+    {
+     "start": 879.92,
+     "seconds": 3.43,
+     "turn": 47.7
+    }
+   ]
+  },
+  "1022224": {
+   "split": "train",
+   "plate": {
+    "food": "OP50",
+    "strain": "N2",
+    "strain description": "Schafer Lab N2 (Bristol, UK)",
+    "media": "NGM agar low peptone",
+    "arena mm": 35,
+    "habituation": "30m wait",
+    "stage": "adult",
+    "sex": "hermaphrodite",
+    "ventral side": "clockwise",
+    "recorded": "2010-10-27T12:57:00+01:00",
+    "tracker": "tracker_4",
+    "fps": 30.03
+   },
+   "minutes": 14.98,
+   "tracked minutes": 4.45,
+   "length mm": 1.142,
+   "share forward": 0.799,
+   "share backward": 0.088,
+   "share paused": 0.039,
+   "forward speed": {
+    "n": 6359,
+    "p10": 0.083,
+    "p25": 0.128,
+    "p50": 0.199,
+    "p75": 0.258,
+    "p90": 0.293
+   },
+   "reverse speed": {
+    "n": 689,
+    "p10": 0.081,
+    "p25": 0.132,
+    "p50": 0.218,
+    "p75": 0.295,
+    "p90": 0.379
+   },
+   "reversals per minute": 2.92,
+   "reversal starts": 13,
+   "reversal seconds": {
+    "n": 13,
+    "p10": 0.826,
+    "p25": 1.13,
+    "p50": 1.8,
+    "p75": 2.4,
+    "p90": 2.784
+   },
+   "between reversals": {
+    "n": 10,
+    "p10": 2.028,
+    "p25": 2.656,
+    "p50": 5.295,
+    "p75": 14.927,
+    "p90": 24.482
+   },
+   "forward bout": {
+    "n": 30,
+    "p10": 0.823,
+    "p25": 1.44,
+    "p50": 2.214,
+    "p75": 4.254,
+    "p90": 14.182
+   },
+   "turn": {
+    "n": 6,
+    "p10": 14.8,
+    "p25": 20.2,
+    "p50": 25.05,
+    "p75": 94.475,
+    "p90": 147.55
+   },
+   "sharp turns per minute": 0.53,
+   "omega turns": 4,
+   "upsilon turns": 4,
+   "censored": {
+    "reversals": 0,
+    "forward bouts": 1,
+    "between reversals": 6
+   },
+   "reversals": [
+    {
+     "start": 1.37,
+     "seconds": 1.93,
+     "turn": null
+    },
+    {
+     "start": 5.43,
+     "seconds": 2.83,
+     "turn": null
+    },
+    {
+     "start": 9.36,
+     "seconds": 1.13,
+     "turn": null
+    },
+    {
+     "start": 48.65,
+     "seconds": 1.8,
+     "turn": null
+    },
+    {
+     "start": 55.31,
+     "seconds": 0.8,
+     "turn": 10.3
+    },
+    {
+     "start": 61.84,
+     "seconds": 2.4,
+     "turn": 19.3
+    },
+    {
+     "start": 81.95,
+     "seconds": 0.93,
+     "turn": 178.2
+    },
+    {
+     "start": 164.67,
+     "seconds": 0.63,
+     "turn": 27.2
+    },
+    {
+     "start": 183.42,
+     "seconds": 1.57,
+     "turn": 22.9
+    },
+    {
+     "start": 191.54,
+     "seconds": 2.6,
+     "turn": null
+    },
+    {
+     "start": 197.77,
+     "seconds": 1.43,
+     "turn": null
+    },
+    {
+     "start": 201.53,
+     "seconds": 3.03,
+     "turn": null
+    },
+    {
+     "start": 233.83,
+     "seconds": 2.36,
+     "turn": 116.9
+    }
+   ]
+  },
+  "1031737": {
+   "split": "train",
+   "plate": {
+    "food": "OP50",
+    "strain": "N2",
+    "strain description": "Schafer Lab N2 (Bristol, UK)",
+    "media": "NGM agar low peptone",
+    "arena mm": 35,
+    "habituation": "30m wait",
+    "stage": "adult",
+    "sex": "hermaphrodite",
+    "ventral side": "anticlockwise",
+    "recorded": "2009-07-20T12:05:49+01:00",
+    "tracker": "tracker_8",
+    "fps": 26.53
+   },
+   "minutes": 4.99,
+   "tracked minutes": 4.93,
+   "length mm": 1.318,
+   "share forward": 0.775,
+   "share backward": 0.116,
+   "share paused": 0.042,
+   "forward speed": {
+    "n": 6036,
+    "p10": 0.085,
+    "p25": 0.117,
+    "p50": 0.156,
+    "p75": 0.199,
+    "p90": 0.24
+   },
+   "reverse speed": {
+    "n": 908,
+    "p10": 0.076,
+    "p25": 0.113,
+    "p50": 0.164,
+    "p75": 0.223,
+    "p90": 0.272
+   },
+   "reversals per minute": 2.43,
+   "reversal starts": 12,
+   "reversal seconds": {
+    "n": 12,
+    "p10": 1.124,
+    "p25": 1.857,
+    "p50": 2.825,
+    "p75": 3.445,
+    "p90": 5.098
+   },
+   "between reversals": {
+    "n": 8,
+    "p10": 5.549,
+    "p25": 7.681,
+    "p50": 9.161,
+    "p75": 20.075,
+    "p90": 50.533
+   },
+   "forward bout": {
+    "n": 29,
+    "p10": 1.086,
+    "p25": 1.96,
+    "p50": 4.26,
+    "p75": 10.707,
+    "p90": 16.09
+   },
+   "turn": {
+    "n": 9,
+    "p10": 28.42,
+    "p25": 34.9,
+    "p50": 68.2,
+    "p75": 137.8,
+    "p90": 140.86
+   },
+   "sharp turns per minute": 2.0,
+   "omega turns": 8,
+   "upsilon turns": 2,
+   "censored": {
+    "reversals": 0,
+    "forward bouts": 2,
+    "between reversals": 8
+   },
+   "reversals": [
+    {
+     "start": 13.31,
+     "seconds": 2.75,
+     "turn": null
+    },
+    {
+     "start": 28.73,
+     "seconds": 4.18,
+     "turn": 125.5
+    },
+    {
+     "start": 41.43,
+     "seconds": 5.2,
+     "turn": 140.3
+    },
+    {
+     "start": 129.57,
+     "seconds": 3.2,
+     "turn": 34.9
+    },
+    {
+     "start": 141.0,
+     "seconds": 2.41,
+     "turn": 18.9
+    },
+    {
+     "start": 180.06,
+     "seconds": 2.9,
+     "turn": 68.2
+    },
+    {
+     "start": 192.76,
+     "seconds": 1.02,
+     "turn": null
+    },
+    {
+     "start": 222.24,
+     "seconds": 2.9,
+     "turn": 30.8
+    },
+    {
+     "start": 231.21,
+     "seconds": 5.32,
+     "turn": 143.1
+    },
+    {
+     "start": 251.08,
+     "seconds": 2.0,
+     "turn": null
+    },
+    {
+     "start": 257.42,
+     "seconds": 1.43,
+     "turn": 137.8
+    },
+    {
+     "start": 290.55,
+     "seconds": 1.09,
+     "turn": 56.7
+    }
+   ]
+  },
+  "1033474": {
+   "split": "train",
+   "plate": {
+    "food": "OP50",
+    "strain": "N2",
+    "strain description": "Schafer Lab N2 (Bristol, UK)",
+    "media": "NGM agar low peptone",
+    "arena mm": 35,
+    "habituation": "30m wait",
+    "stage": "adult",
+    "sex": "hermaphrodite",
+    "ventral side": "clockwise",
+    "recorded": "2010-10-15T12:28:12+01:00",
+    "tracker": "tracker_7",
+    "fps": 30.03
+   },
+   "minutes": 14.98,
+   "tracked minutes": 14.9,
+   "length mm": 1.107,
+   "share forward": 0.897,
+   "share backward": 0.052,
+   "share paused": 0.012,
+   "forward speed": {
+    "n": 24023,
+    "p10": 0.118,
+    "p25": 0.156,
+    "p50": 0.195,
+    "p75": 0.23,
+    "p90": 0.26
+   },
+   "reverse speed": {
+    "n": 1394,
+    "p10": 0.099,
+    "p25": 0.184,
+    "p50": 0.27,
+    "p75": 0.324,
+    "p90": 0.359
+   },
+   "reversals per minute": 1.88,
+   "reversal starts": 28,
+   "reversal seconds": {
+    "n": 28,
+    "p10": 0.761,
+    "p25": 1.192,
+    "p50": 1.48,
+    "p75": 2.032,
+    "p90": 2.509
+   },
+   "between reversals": {
+    "n": 19,
+    "p10": 2.178,
+    "p25": 5.428,
+    "p50": 10.922,
+    "p75": 36.297,
+    "p90": 41.006
+   },
+   "forward bout": {
+    "n": 57,
+    "p10": 1.765,
+    "p25": 2.198,
+    "p50": 4.995,
+    "p75": 22.378,
+    "p90": 32.661
+   },
+   "turn": {
+    "n": 17,
+    "p10": 12.28,
+    "p25": 15.1,
+    "p50": 50.1,
+    "p75": 72.0,
+    "p90": 94.8
+   },
+   "sharp turns per minute": 1.0,
+   "omega turns": 8,
+   "upsilon turns": 7,
+   "censored": {
+    "reversals": 0,
+    "forward bouts": 2,
+    "between reversals": 20
+   },
+   "reversals": [
+    {
+     "start": 4.93,
+     "seconds": 1.53,
+     "turn": 19.8
+    },
+    {
+     "start": 16.98,
+     "seconds": 1.17,
+     "turn": null
+    },
+    {
+     "start": 19.98,
+     "seconds": 1.43,
+     "turn": null
+    },
+    {
+     "start": 54.68,
+     "seconds": 1.3,
+     "turn": 37.9
+    },
+    {
+     "start": 69.86,
+     "seconds": 1.33,
+     "turn": null
+    },
+    {
+     "start": 73.66,
+     "seconds": 2.13,
+     "turn": 103.3
+    },
+    {
+     "start": 166.97,
+     "seconds": 1.76,
+     "turn": 97.8
+    },
+    {
+     "start": 173.99,
+     "seconds": 2.76,
+     "turn": null
+    },
+    {
+     "start": 181.05,
+     "seconds": 4.5,
+     "turn": null
+    },
+    {
+     "start": 188.34,
+     "seconds": 2.36,
+     "turn": null
+    },
+    {
+     "start": 193.64,
+     "seconds": 1.2,
+     "turn": null
+    },
+    {
+     "start": 233.53,
+     "seconds": 0.8,
+     "turn": 13.4
+    },
+    {
+     "start": 268.1,
+     "seconds": 0.6,
+     "turn": 13.8
+    },
+    {
+     "start": 279.62,
+     "seconds": 2.53,
+     "turn": 72.0
+    },
+    {
+     "start": 320.35,
+     "seconds": 2.5,
+     "turn": 92.8
+    },
+    {
+     "start": 329.5,
+     "seconds": 1.4,
+     "turn": 15.1
+    },
+    {
+     "start": 358.04,
+     "seconds": 1.13,
+     "turn": 82.3
+    },
+    {
+     "start": 402.1,
+     "seconds": 1.53,
+     "turn": 71.1
+    },
+    {
+     "start": 409.22,
+     "seconds": 0.67,
+     "turn": 35.1
+    },
+    {
+     "start": 450.42,
+     "seconds": 2.0,
+     "turn": 50.1
+    },
+    {
+     "start": 486.81,
+     "seconds": 1.4,
+     "turn": null
+    },
+    {
+     "start": 521.64,
+     "seconds": 0.67,
+     "turn": 10.6
+    },
+    {
+     "start": 531.1,
+     "seconds": 2.23,
+     "turn": 4.0
+    },
+    {
+     "start": 535.03,
+     "seconds": 1.2,
+     "turn": null
+    },
+    {
+     "start": 837.3,
+     "seconds": 1.93,
+     "turn": 64.1
+    },
+    {
+     "start": 879.62,
+     "seconds": 1.8,
+     "turn": null
+    },
+    {
+     "start": 883.68,
+     "seconds": 1.03,
+     "turn": 55.9
+    },
+    {
+     "start": 896.5,
+     "seconds": 1.57,
+     "turn": null
+    }
+   ]
+  }
+ }
+}
