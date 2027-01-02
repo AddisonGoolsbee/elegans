@@ -8,6 +8,8 @@ use crate::brain::{Anatomy, MUSCLES, NEURONS, SENSES, Sense};
 use crate::lanes::Noise;
 use crate::worm::HOME;
 
+pub mod outside;
+
 struct Shot {
     tired: [Lanes; NEURONS],
     tension: [Lanes; JOINTS],
@@ -94,12 +96,23 @@ pub struct Aim {
 /// Slope of the priced score along each gene, for each worm, and how worn they end up.
 pub fn study(a: &Anatomy, genes: &[f32], set: &Setup, seconds: f32, aim: &Aim) -> (Vec<Lanes>, Worn) {
     let b = &a.compile(genes);
+    let steps = (seconds / DT) as usize;
+    let mut shots = Vec::with_capacity(steps + 1);
+    let (w, fallen) = tape(b, set, steps, |_, w| shots.push(Shot::of(w)));
+    let far = shots.iter().flat_map(|s| (0..LANES).map(|l| s.center[0][l].hypot(s.center[1][l]))).fold(0.0, f32::max);
+    assert!(far < set.dish.wall - 1.0, "slopes know nothing of the wall");
+    let mut slopes = Slopes::new(b);
+    rewind(b, &shots, &fallen, set, aim, &mut slopes);
+    (a.gene_slopes(genes, b, &slopes), Worn::of(&w.mind))
+}
+
+/// Lives a life, showing `see` the worms after each number of steps from 0 on. Returns the worms at
+/// the end and where drops fell.
+fn tape(b: &Brain, set: &Setup, steps: usize, mut see: impl FnMut(usize, &Worm<LANES>)) -> (Worm<LANES>, Fallen) {
     let mut d = set.dish.clone();
     let mut w = set.hatch();
-    let steps = (seconds / DT) as usize;
     let mut fallen = vec![];
-    let mut shots = Vec::with_capacity(steps + 1);
-    shots.push(Shot::of(&w));
+    see(0, &w);
     for k in 0..steps {
         d.drip = set.drip(k);
         d.salt_base = set.salt(k);
@@ -107,13 +120,9 @@ pub fn study(a: &Anatomy, genes: &[f32], set: &Setup, seconds: f32, aim: &Aim) -
         set.rain(k, &w.body.head, &w.body.center, &mut fallen);
         set.puddles(k, &fallen, &mut d);
         w.step(b, &d);
-        shots.push(Shot::of(&w));
+        see(k + 1, &w);
     }
-    let far = shots.iter().flat_map(|s| (0..LANES).map(|l| s.center[0][l].hypot(s.center[1][l]))).fold(0.0, f32::max);
-    assert!(far < d.wall - 1.0, "slopes know nothing of the wall");
-    let mut slopes = Slopes::new(b);
-    rewind(b, &shots, &fallen, set, aim, &mut slopes);
-    (a.gene_slopes(genes, b, &slopes), Worn::of(&w.mind))
+    (w, fallen)
 }
 
 /// What the loss wants of the parts of a worm outside brain and body.
