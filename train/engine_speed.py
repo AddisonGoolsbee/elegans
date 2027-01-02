@@ -1,5 +1,6 @@
 """Worm steps a second with slopes through the engine, where Rust lives forwards and backwards and JAX takes the
-slopes of `loss.shape` along the curvature, next to `study` in the same build. Best of three, and peak memory.
+slopes of `loss.shape` along the curvature, next to `study` in the same build. Best of three, and peak memory past
+what the imports take.
 
     RAYON_NUM_THREADS=8 .venv/bin/python engine_speed.py 128 --seconds 40 --route engine
 """
@@ -53,6 +54,7 @@ if __name__ == "__main__":
     genes = engine.genome(str(ROOT / "tests/brain.json"))
     seeds = list(range(1, a.worms // engine.LANES + 1))
     steps = a.worms * int(a.seconds * 100)
+    base = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1e6
     runs = []
     for _ in range(3):
         load = os.getloadavg()[0]
@@ -62,7 +64,7 @@ if __name__ == "__main__":
     total, t, load = min(runs, key=lambda r: r[0])
     peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1e6
     print(f"{a.route} {a.worms} worms {a.seconds:.0f}s, {os.environ.get('RAYON_NUM_THREADS')} threads, load {load:.0f}: "
-          f"{steps / total:.0f} steps/s, peak {peak:.0f} MB, {peak / a.worms:.1f} MB/worm")
+          f"{steps / total:.0f} steps/s, peak {peak:.0f} MB over {base:.0f} at the start, {(peak - base) / a.worms:.2f} MB/worm")
     if a.route == "engine":
         parts = ["forward", "to JAX", "loss slopes", "to numpy", "back"]
         print("  " + ", ".join(f"{n} {x:.2f}s ({100 * x / total:.1f}%)" for n, x in zip(parts, t)))
