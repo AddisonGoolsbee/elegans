@@ -5,7 +5,7 @@ What the worm does now has to work first. Nothing here gets added before that.
 ### Next, as a check only
 
 - [pokes](https://doi.org/10.1038/s41586-023-06683-4): real worms had each neuron poked while the rest were filmed. ours fails this. it picks the pairs that answer 0.56 of the time, a coin flip is 0.50, the wiring with no training 0.65, and our brain before training 0.62. so training loses some of what the wiring gives it. check is `data/atlas.py`, never trained on
-- find out why AVB matters so little: killing it slows ours 12%, real worms 54%
+- find out why AVB matters so little: killing it slows ours 13%, real worms 54%
 - check the guesses in `FEEL` (`src/brain.rs`), which neurons feel which joints. the crawl leans on them
 
 ### Once the basics hold
