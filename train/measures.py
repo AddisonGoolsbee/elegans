@@ -32,13 +32,24 @@ POWER = JOINTS * WINDOW / 2.0
 STRIDE = 182
 STRETCH = 3 * WINDOW
 PER_MINUTE = 60.0 / TAU / (STRETCH * DT)
-# Body lengths a second, headward, of real worms off food.
-SPEED = 0.232
+# Filmed worms off food, as data/moves.py measures them: the median and its 90% range over worms.
+MOVES = json.loads((Path(__file__).resolve().parents[1] / "data" / "moves.json").read_text())["groups"]["off food"]["all"]
+
+
+def filmed(key):
+    m = MOVES[key]
+    return m["value"], tuple(m["90% over worms"])
+
+
+SPEED = filmed("forward speed")
+BACK_SPEED = filmed("reverse speed")
+REVERSALS = filmed("reversals per minute")
+REVERSAL = filmed("reversal seconds")
+# Only 20 reversals were filmed off food, so the longest has no range: the 90th percentile to the longest.
+LONGEST = MOVES["reversal seconds"]["all"]["max"], (MOVES["reversal seconds"]["all"]["p90"], MOVES["reversal seconds"]["all"]["max"])
 # Iino & Yoshida 2009: turning toward salt follows the sine of the angle to it, about 0.14 rad/s.
 STEER = 0.14
 THERE = 0.7
-# Filmed reversals: median 1.2 s, longest of 689 6.6 s.
-REVERSAL = (1.2, 6.6)
 # Speeds this small barely count as moving either way.
 MOVING = 0.02
 # Repellent at the nose that counts as being in it, as the exam counts it.
@@ -190,7 +201,7 @@ def steer_step(t, s):
     fa = f[:-WINDOW]
     wanted = STEER * WINDOW * DT * (jnp.cos(fa) * d[:, 1] - jnp.sin(fa) * d[:, 0]) / jnp.sqrt(dist2)
     x = f[WINDOW:] - fa - wanted
-    ahead = trailing(going(t["speed"], 1))[1:] / WINDOW / SPEED
+    ahead = trailing(going(t["speed"], 1))[1:] / WINDOW / SPEED[0]
     weight = ahead ** 2 * dist2 / (dist2 + THERE * THERE)
     return pad(weight * x * x / (1.0 + x * x), t), pad(weight, t)
 
@@ -293,6 +304,12 @@ def reversal(t):
     return (run[:-1] * ends).sum() / (ends.sum() + 1e-3)
 
 
+def back_speed(t):
+    """Mean speed while backing up, body lengths a second."""
+    b = backing(t)
+    return mean_over(-t["speed"][HALF_SECOND:], b)
+
+
 def reversal_rate(t):
     """Reversals a minute."""
     b = backing(t)
@@ -374,6 +391,7 @@ class Measure(NamedTuple):
     better: int
     scale: float
     step: Callable = None
+    spread: tuple = None
 
 
 MEASURES = {
@@ -381,7 +399,8 @@ MEASURES = {
     "joints ahead": Measure(lambda t, s, c: joints(t, 1, 1000), "", 0.0, 1, 0.05),
     "gait back": Measure(lambda t, s, c: gait(t, -1), "", 1.0, 1, 0.2, lambda t, s: gait_step(t, -1)),
     "joints back": Measure(lambda t, s, c: joints(t, -1), "", 0.0, 1, 0.05),
-    "speed": Measure(lambda t, s, c: speed(t, 1000), "bl/s", SPEED, 0, 0.05),
+    "speed": Measure(lambda t, s, c: speed(t, 1000), "bl/s", SPEED[0], 0, 0.05, spread=SPEED[1]),
+    "back speed": Measure(lambda t, s, c: back_speed(t), "bl/s", BACK_SPEED[0], 0, 0.05, spread=BACK_SPEED[1]),
     "drift": Measure(lambda t, s, c: drift(t, 1000), "deg/s", 0.0, 0, 1.0),
     "wander": Measure(lambda t, s, c: wander(t), "", None, -1, 1.0, lambda t, s: wander_step(t)),
     "salt": Measure(lambda t, s, c: salt(t, s), "", None, -1, 0.5, salt_step),
@@ -397,9 +416,9 @@ MEASURES = {
     "quicken": Measure(lambda t, s, c: quicken(t, s), "", 1.22, 0, 0.2),
     "held back": Measure(lambda t, s, c: held_back(t, s), "bl/s", None, -1, 0.1),
     "held ahead": Measure(lambda t, s, c: held_ahead(t, s), "bl/s", None, 1, 0.1),
-    "reversal": Measure(lambda t, s, c: reversal(t), "s", REVERSAL[0], 0, 1.0),
-    "reversals a minute": Measure(lambda t, s, c: reversal_rate(t), "", None, -1, 4.0),
-    "longest reversal": Measure(lambda t, s, c: longest_reversal(t), "s", REVERSAL[1], 0, 2.0),
+    "reversal": Measure(lambda t, s, c: reversal(t), "s", REVERSAL[0], 0, 1.0, spread=REVERSAL[1]),
+    "reversals a minute": Measure(lambda t, s, c: reversal_rate(t), "", REVERSALS[0], 0, 1.0, spread=REVERSALS[1]),
+    "longest reversal": Measure(lambda t, s, c: longest_reversal(t), "s", LONGEST[0], 0, 2.0, spread=LONGEST[1]),
     "known": Measure(lambda t, s, c: known(t, c, 1000), "", 1.0, 1, 0.5),
     "touch rest": Measure(lambda t, s, c: touch_rest(t, c), "", None, -1, 0.2),
 }

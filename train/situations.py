@@ -201,12 +201,12 @@ GAIT = ("gait ahead", "joints ahead", "gait back", "joints back")
 FLEE = ("backed", "turn")
 SEEK = ("salt", "closest", "stay", "steer", "reversal", "reversals a minute", "longest reversal")
 KINDS = {
-    "bare": Kind(bare, SHORT, True, GAIT[:2] + ("speed", "drift", "wander", "reversal", "longest reversal", "touch rest")),
+    "bare": Kind(bare, SHORT, True, GAIT[:2] + ("speed", "back speed", "drift", "wander", "reversal", "longest reversal", "touch rest")),
     "salt": Kind(salt, 12000, True, SEEK + ("gait ahead",)),
     "patch": Kind(patch, SHORT, True, ("dose", "longest in", "away", "gait ahead")),
-    "drop": Kind(drop, SHORT, True, FLEE + ("gait back", "known")),
+    "drop": Kind(drop, SHORT, True, FLEE + ("gait back", "back speed", "known")),
     "soaked": Kind(soaked, SHORT, True, FLEE),
-    "tail": Kind(tail, SHORT, True, ("held back", "held ahead", "gait back", "joints back", "known")),
+    "tail": Kind(tail, SHORT, True, ("held back", "held ahead", "gait back", "joints back", "back speed", "known")),
     "fade": Kind(fade, SHORT, True, FLEE + ("known",)),
     "front": Kind(front, SHORT, True, FLEE + ("known",)),
     "rear": Kind(rear, SHORT, True, ("quicken", "turned")),

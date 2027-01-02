@@ -26,14 +26,15 @@ CELLS = M.cells_of(A)
 WORMS = 32
 SEED = 7_000_000
 
-# Pass marks, only for the printout: a worm passes when its value is on the right side.
+# Pass marks, only for the printout: a worm passes when its value is on the right side, or for "in" within the
+# 90% range of filmed worms.
 PASS = {
     "gait ahead": (">", 0.8), "joints ahead": (">", -0.04), "gait back": (">", 0.8), "joints back": (">", -0.04),
-    "speed": (">", 0.17), "drift": ("<", 1.0), "wander": ("<", 0.5), "salt": ("<", 0.5), "closest": ("<", 0.8),
+    "speed": ("in", M.SPEED[1]), "back speed": ("in", M.BACK_SPEED[1]), "drift": ("<", 1.0), "wander": ("<", 0.5), "salt": ("<", 0.5), "closest": ("<", 0.8),
     "stay": ("<", 4.0), "steer": ("<", 0.3), "dose": ("<", 10.0), "longest in": ("<", 1.0), "away": (">", 2.0),
     "backed": (">", 0.1), "turn": (">", 45.0), "turned": ("<", 20.0), "quicken": (">", 1.1),
-    "held back": ("<", -0.1), "held ahead": (">", 0.1), "reversal": ("<", 3.0), "longest reversal": ("<", 6.6),
-    "reversals a minute": ("<", 8.0), "known": (">", 0.5), "touch rest": ("<", 0.3),
+    "held back": ("<", -0.1), "held ahead": (">", 0.1), "reversal": ("in", M.REVERSAL[1]),
+    "longest reversal": ("<", M.LONGEST[0]), "reversals a minute": ("in", M.REVERSALS[1]), "known": (">", 0.5), "touch rest": ("<", 0.3),
 }
 
 # Exam marks and the measure that answers to each: skill, mark, kind, measure, and +1 where the mark's value
@@ -177,7 +178,8 @@ def summary(values, name):
     if mark is None or values.size == 1:
         return values.mean(), None
     side, at = mark
-    return values.mean(), float(np.mean(values > at if side == ">" else values < at))
+    passed = {">": lambda: values > at, "<": lambda: values < at, "in": lambda: (values > at[0]) & (values < at[1])}[side]()
+    return values.mean(), float(np.mean(passed))
 
 
 def report(grades):
@@ -185,7 +187,7 @@ def report(grades):
     first = grades[paths[0]]
     head = "".join(f"{Path(p).stem:>22}" for p in paths)
     for trained, title in [(True, "TRAINED KINDS"), (False, "UNSEEN KINDS"), (None, "POOLED")]:
-        print(f"\n{title:34}{head}   real   pass mark")
+        print(f"\n{title:34}{head}   filmed, 90% range   pass mark")
         for kind in first:
             k = S.KINDS.get(kind)
             if (k.trained if k else None) != trained:
@@ -198,6 +200,7 @@ def report(grades):
                     row += f"{mean:12.3f}" + (f" ({100 * passed:3.0f}%) " if passed is not None else " " * 8) + "  "
                 spec = M.MEASURES.get(m)
                 real = f"{spec.real:6.2f}" if spec and spec.real is not None else " " * 6
+                real += f" {spec.spread[0]:5.2f} to {spec.spread[1]:5.2f}" if spec and spec.spread else " " * 15
                 mark = PASS.get(m)
                 label = ("|drift|" if m == "drift" else m) + (f" {spec.unit}" if spec and spec.unit else "")
                 print(f"   {label:31}{row}{real}   {mark[0] + ' ' + str(mark[1]) if mark else ''}")
