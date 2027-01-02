@@ -285,39 +285,45 @@ def held_ahead(t, s):
     return mean_over(t["speed"], between(t, e + 500, e + 1100))
 
 
-# Reversals, found softly: each step is as much backing up as its speed over the last half second says, so a
-# dip within one stride is not one.
-HALF_SECOND = 50
+# Reversals, found softly: each step is as much backing up as its speed over the last quarter second says, and
+# a reversal counts as much as it lasted over half a second, as the exam counts them. A worm lying still flickers
+# around zero speed, and this keeps that from counting.
+QUARTER = 25
+BACKING = 0.005
+LEAST = 0.5
 
 
 def backing(t):
     c = jnp.cumsum(t["speed"])
-    v = (c[HALF_SECOND:] - c[:-HALF_SECOND]) / HALF_SECOND
-    return jax.nn.sigmoid(-v / MOVING)
+    v = (c[QUARTER:] - c[:-QUARTER]) / QUARTER
+    return jax.nn.sigmoid(-v / BACKING)
+
+
+def reversal_ends(t):
+    """How much each step ends a reversal, and how long that reversal had lasted."""
+    b = backing(t)
+    run = run_lengths(b)[:-1]
+    return jax.nn.relu(b[:-1] - b[1:]) * jax.nn.sigmoid((run - LEAST) / 0.1), run
 
 
 def reversal(t):
-    """Mean length of reversals, s: time backing up over the number that end."""
-    b = backing(t)
-    run = run_lengths(b)
-    ends = jax.nn.relu(b[:-1] - b[1:])
-    return (run[:-1] * ends).sum() / (ends.sum() + 1e-3)
-
-
-def back_speed(t):
-    """Mean speed while backing up, body lengths a second."""
-    b = backing(t)
-    return mean_over(-t["speed"][HALF_SECOND:], b)
+    """Mean length of reversals, s."""
+    ends, run = reversal_ends(t)
+    return (ends * run).sum() / (ends.sum() + 1e-6)
 
 
 def reversal_rate(t):
     """Reversals a minute."""
-    b = backing(t)
-    return jax.nn.relu(b[:-1] - b[1:]).sum() / (b.shape[0] * DT / 60.0)
+    return reversal_ends(t)[0].sum() / (t["speed"].shape[0] * DT / 60.0)
 
 
 def longest_reversal(t):
     return run_lengths(backing(t)).max()
+
+
+def back_speed(t):
+    """Mean speed while backing up, body lengths a second."""
+    return mean_over(-t["speed"][QUARTER:], backing(t))
 
 
 # Neurons.

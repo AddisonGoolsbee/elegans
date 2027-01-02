@@ -49,6 +49,7 @@ PAIRS = [
     ("find salt", "find salt", "salt", "closest", -1),
     ("find salt", "find salt behind repellent", "behind", "closest", -1),
     ("find salt", "the same within 2 minutes", "behind", "closest", -1),
+    ("find salt", "the same, a narrow drop", "behind", "closest", -1),
     ("find salt", "find salt 7 mm away in any direction", "salt", "salt", -1),
     ("find salt", "stay at salt on a grippy plate", "grippy", "stay", -1),
     ("find salt", "stay at a narrow drop", "long salt", "stay", -1),
@@ -219,9 +220,9 @@ def read_exam(path):
     for line in Path(path).read_text().splitlines():
         if line and not line.startswith(" ") and line.strip() != "GRADE" and "%" in line:
             skill = line.split("  ")[0].strip().lower()
-        m = re.match(r"  (.{32})((?:\s*-?[\d.]+ \(\s*\d+%\))+)", line)
+        m = re.match(r"  (\S.*?)\s+((?:\s*-?[\d.]+ \(\s*\d+%\))+)  ", line)
         if m and skill:
-            out[(skill, m.group(1).strip())] = [float(x) for x in re.findall(r"(-?[\d.]+) \(", m.group(2))]
+            out[(skill, m.group(1))] = [float(x) for x in re.findall(r"(-?[\d.]+) \(", m.group(2))]
     return out
 
 
@@ -254,12 +255,11 @@ def main():
     p.add_argument("--rust", type=Path)
     args = p.parse_args()
     grades = {w: grade(w) for w in args.worms}
-    report(grades)
-    out = {"grades": jsonable(grades)}
-    if args.rust:
-        out["exam"] = compare(grades, read_exam(args.rust))
     args.json.parent.mkdir(parents=True, exist_ok=True)
-    args.json.write_text(json.dumps(out))
+    args.json.write_text(json.dumps({"grades": jsonable(grades)}))
+    report(grades)
+    if args.rust:
+        args.json.write_text(json.dumps({"grades": jsonable(grades), "exam": compare(grades, read_exam(args.rust))}))
 
 
 if __name__ == "__main__":
