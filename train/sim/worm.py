@@ -1,10 +1,13 @@
-"""`src/worm.rs` and `src/dish.rs` for one worm and one patch of each kind, and whole lives."""
+"""`src/worm.rs` and `src/dish.rs` for one patch of each kind, and whole lives. Arrays hold one worm, or worms on
+trailing axes; `rollout` alone takes worms first."""
+import math
+
 import jax
 import jax.numpy as jnp
 import numpy as np
 
 from . import body, brain
-from .brain import DT, S
+from .brain import DT, S, col
 
 HOME = 20.0
 GUT_PERIOD = 45.0
@@ -21,12 +24,12 @@ WORK = (body.STIFF * body.LINK * body.LINK * body.MAX_CURVATURE / DT).astype(np.
 def blob_at(blob, p):
     x, y, peak, tight = blob
     d = p - jnp.stack([x, y])
-    return peak * jnp.exp(-(d * d).sum() * tight)
+    return peak * jnp.exp(-(d * d).sum(0) * tight)
 
 
 def past_edge(lawn, p):
     d = p - lawn[:2]
-    return jnp.sqrt((d * d).sum()) - lawn[2]
+    return jnp.sqrt((d * d).sum(0)) - lawn[2]
 
 
 def food_at(lawn, p):
@@ -48,22 +51,23 @@ def hatch(dish, heading, noise):
     p = b["head"]
     salt = dish["salt_base0"] + blob_at(dish["salt"], p)
     used_to = jnp.stack([salt, odor_at(dish["lawn"], p), warmth_at(dish["warmth"], p)])
-    return dict(body=b, mind=brain.mind_start(), used_to=used_to,
-                oxygen_was=AIR - LAWN_OXYGEN * food_at(dish["lawn"], p), hunger=jnp.zeros(()),
-                time=jnp.zeros(()), noise=noise)
+    worms = jnp.shape(heading)
+    return dict(body=b, mind=brain.mind_start(worms), used_to=used_to,
+                oxygen_was=AIR - LAWN_OXYGEN * food_at(dish["lawn"], p), hunger=jnp.zeros(worms),
+                time=jnp.zeros(worms), noise=noise)
 
 
 def sense(w, b, dish, salt_base, drip, poke):
     """`Worm::sense`. Returns the senses and the worm with its adaptation moved on."""
     bd = w["body"]
     head = bd["head"]
-    tail = head - body.LINK * jnp.stack([bd["cos"].sum(), bd["sin"].sum()])
+    tail = head - body.LINK * jnp.stack([bd["cos"].sum(0), bd["sin"].sum(0)])
     lawn = dish["lawn"]
     now = jnp.stack([salt_base + blob_at(dish["salt"], head), odor_at(lawn, head), warmth_at(dish["warmth"], head)])
     food = food_at(lawn, head)
     oxygen = AIR - LAWN_OXYGEN * food
     used = w["used_to"]
-    rise = (now - used) / (used + jnp.array([1.0, 0.01, 1.0]))
+    rise = (now - used) / (used + col(np.array([1.0, 0.01, 1.0], np.float32), used))
     hunger = jax.lax.stop_gradient(w["hunger"])
     contact = jax.lax.stop_gradient(bd["contact"]) * 200.0
     gut = jnp.where(jnp.fmod(w["time"], GUT_PERIOD) > GUT_PERIOD - 2.0, 1.0, 0.0)
@@ -79,18 +83,18 @@ def sense(w, b, dish, salt_base, drip, poke):
         "Warming": gate * 8.0 * (now[2] - used[2]),
         "Oxygen": (oxygen - 13.0) / 8.0,
         "OxygenDrop": jnp.maximum(w["oxygen_was"] - oxygen, 0.0) / 4.0,
-        "Nose": contact[0:2].max(),
-        "FrontTouch": poke[0] + contact[2 : body.LINKS // 2].max(),
-        "BackTouch": poke[1] + contact[body.LINKS // 2 :].max(),
+        "Nose": contact[0:2].max(0),
+        "FrontTouch": poke[0] + contact[2 : body.LINKS // 2].max(0),
+        "BackTouch": poke[1] + contact[body.LINKS // 2 :].max(0),
         "Lawn": food_at(lawn, bd["center"]),
         "Swallow": food * w["mind"]["organ"][0] * (0.4 + 0.6 * hunger),
         "Hunger": hunger,
         "Fed": 1.0 - hunger,
-        "Stretch": bd["curvature"].sum() / 100.0,
+        "Stretch": bd["curvature"].sum(0) / 100.0,
         "GutClock": gut,
     }
     senses = jnp.clip(jnp.stack([raw[n] for n in brain.SENSE_NAMES]), -1.0, 1.0)
-    w = dict(w, used_to=used + b["adapt"] * (now - used), oxygen_was=w["oxygen_was"] + DT / 2.0 * (oxygen - w["oxygen_was"]))
+    w = dict(w, used_to=used + col(b["adapt"], used) * (now - used), oxygen_was=w["oxygen_was"] + DT / 2.0 * (oxygen - w["oxygen_was"]))
     return senses, food, w
 
 
@@ -101,7 +105,7 @@ def step(w, b, dish, tick, salt_base, drip, poke):
     before = w["body"]["curvature"]
     pull, tension = brain.pull(mind["muscle"])
     bd = body.step(w["body"], pull, tension, dish["drag"], dish["wall"], DT)
-    work = jnp.maximum(WORK * pull * (bd["curvature"] - before), 0.0).sum()
+    work = jnp.maximum(col(WORK, pull) * pull * (bd["curvature"] - before), 0.0).sum(0)
     bite = food * mind["organ"][0]
     hunger = jnp.clip(w["hunger"] + DT * ((1.0 - bite) * (1.0 + work / TIRING) / STARVE - bite / REFILL), 0.0, 1.0)
     return dict(w, body=bd, mind=mind, noise=noise, hunger=jax.lax.stop_gradient(hunger), time=w["time"] + DT), senses
@@ -111,7 +115,7 @@ KEEP = ("center", "angle", "curvature", "speed")
 
 
 def live(b, dish, heading, noise, schedule, keep=KEEP, chunk=None):
-    """One worm's life. `schedule` holds the background salt, drips and pokes at each step. Returns what `keep`
+    """A life. `schedule` holds the background salt, drips and pokes at each step. Returns what `keep`
     names at each step: body parts, or `level`, `muscle`, `senses`, `head`, `hunger`.
     With `chunk`, the reverse pass keeps only every chunk-th state and runs the rest again."""
     steps = schedule["salt_base"].shape[0]
@@ -148,6 +152,14 @@ def setup_of(d):
 
 
 def rollout(genes, a, dish, heading, noise, schedule, keep=KEEP, chunk=None):
-    """`rollout(params, setup) -> trajectory` for a batch of worms sharing one genome."""
+    """`rollout(params, setup) -> trajectory` for a batch of worms sharing one genome, worms first in and out.
+    The worms are split evenly over as many CPU devices as divide their number, each running its share alone."""
     b = brain.compile(a, genes)
-    return jax.vmap(lambda d, h, n, s: live(b, d, h, n, s, keep, chunk))(dish, heading, noise, schedule)
+    last = lambda t: jax.tree.map(lambda x: jnp.moveaxis(x, 0, -1), t)
+    first = lambda t: jax.tree.map(lambda x: jnp.moveaxis(x, -1, 0), t)
+    share = lambda b, *setup: first(live(b, *last(setup), keep, chunk))
+    devices = jax.devices("cpu")
+    mesh = jax.sharding.Mesh(devices[: math.gcd(len(devices), heading.shape[0])], ("worms",))
+    worms = jax.sharding.PartitionSpec("worms")
+    return jax.shard_map(share, mesh=mesh, in_specs=(jax.sharding.PartitionSpec(), worms, worms, worms, worms),
+                         out_specs=worms, check_vma=False)(b, dish, heading, noise, schedule)

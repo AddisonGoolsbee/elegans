@@ -1,7 +1,9 @@
-"""`src/body.rs`: 25 rigid links with no inertia, for one worm. Loops over links are unrolled."""
+"""`src/body.rs`: 25 rigid links with no inertia. Arrays hold one worm, or worms on trailing axes."""
 import jax
 import jax.numpy as jnp
 import numpy as np
+
+from .brain import col
 
 LINKS = 25
 JOINTS = 24
@@ -27,69 +29,75 @@ STIFF = np.array([max(thickness(np.float32((i + 1) * LINK)) ** 3, 0.15) * STIFFN
                  np.float32)
 
 _I, _J = np.array([(i, j) for i in range(LINKS) for j in range(i + APART, LINKS)]).T
-_SPREAD = (np.eye(LINKS)[_I] - np.eye(LINKS)[_J]).astype(np.float32)
+UNROLL = 1
 
 
 def trig(angle):
     return jnp.cos(angle), jnp.sin(angle), (angle[:-1] - angle[1:]) / LINK
 
 
+def weigh(w, x):
+    """`w @ x` over the first axis."""
+    return (col(w, x) * x).sum(0)
+
+
 def find_center(head, cos, sin):
-    return head - jnp.stack([ARM @ cos, ARM @ sin])
+    return head - jnp.stack([weigh(ARM, cos), weigh(ARM, sin)])
 
 
 def start(heading):
-    angle = jnp.full(LINKS, heading)
+    angle = jnp.broadcast_to(heading, (LINKS, *jnp.shape(heading)))
     cos, sin, curvature = trig(angle)
-    head = jnp.zeros(2)
+    head = jnp.zeros((2, *jnp.shape(heading)))
     return dict(head=head, angle=angle, cos=cos, sin=sin, curvature=curvature, center=find_center(head, cos, sin),
-                speed=jnp.zeros(()), contact=jnp.zeros(LINKS))
+                speed=jnp.zeros(jnp.shape(heading)), contact=jnp.zeros((LINKS, *jnp.shape(heading))))
 
 
-def touch_self(front, angle, across, dt):
+def touch_self(fx, fy, angle, across, dt):
     """Push between links of a body curled back on itself. Gated per worm, where Rust gates on any of 16."""
-    curled = angle.max() - angle.min() > 2.5
-    d = front[_I] - front[_J]
-    far = jnp.maximum(jnp.sqrt((d * d).sum(-1)), 1e-4)
+    curled = angle.max(0) - angle.min(0) > 2.5
+    dx, dy = fx[_I] - fx[_J], fy[_I] - fy[_J]
+    far = jnp.maximum(jnp.sqrt(dx * dx + dy * dy), 1e-4)
     push = 0.3 * across * LINK / dt * jnp.maximum(2.0 * RADIUS - far, 0.0) / far
-    return jnp.where(curled, _SPREAD.T @ (push[:, None] * d), 0.0)
+    spread = lambda v: jnp.where(curled, jnp.zeros_like(fx).at[_I].add(v).at[_J].add(-v), 0.0)
+    return spread(push * dx), spread(push * dy)
 
 
-def _link(m, f, i, c, s, a, n, grip, push):
-    ci, si = c[i], s[i]
-    xx = n - (n - a) * ci * ci + grip[0][i]
-    xy = -(n - a) * ci * si + grip[1][i]
-    yy = n - (n - a) * si * si + grip[2][i]
-    nx, ny = -HALF * si, HALF * ci
+def _link(m, f, c, s, a, n, gxx, gxy, gyy, px, py):
+    xx = n - (n - a) * c * c + gxx
+    xy = -(n - a) * c * s + gxy
+    yy = n - (n - a) * s * s + gyy
+    nx, ny = -HALF * s, HALF * c
     gx, gy = xx * nx + xy * ny, xy * nx + yy * ny
-    px, py = push[i, 0], push[i, 1]
     m = (m[0] + xx, m[1] + xy, m[2] + yy, m[3] - gx, m[4] - gy, m[5] + nx * gx + ny * gy + n * LINK * LINK / 12.0)
     return m, (f[0] + px, f[1] + py, f[2] - (nx * px + ny * py))
 
 
 def balance(c, s, drag, hold, torque, grip, push):
-    """Link spins and head velocity at which all forces cancel. See `balance` in body.rs. The sweeps are scans,
-    which compile far faster than unrolled loops."""
+    """Link spins and head velocity at which all forces cancel. See `balance` in body.rs."""
     a, n = LINK * drag[0], LINK * drag[1]
-    zero = jnp.zeros(())
-    m, f = _link((zero,) * 6, (zero,) * 3, LINKS - 1, c, s, a, n, grip, push)
+    zero = jnp.zeros_like(a)
+    last = [v[-1] for v in (*grip, *push)]
+    m, f = _link((zero,) * 6, (zero,) * 3, c[-1], s[-1], a, n, *last)
 
-    def joint(carry, i):
+    def joint(carry, x):
         m, f = carry
+        hold, torque, ci, si, gxx, gxy, gyy, px, py = x
         xx, xy, yy, xw, yw, ww = m
-        inv = 1.0 / (hold[i] + ww)
-        rule = (xw * inv, yw * inv, ww * inv, (torque[i] - f[2]) * inv)
+        inv = 1.0 / (hold + ww)
+        rule = (xw * inv, yw * inv, ww * inv, (torque - f[2]) * inv)
         rx, ry, rw, rt = rule
         xx, xy, yy = xx - xw * rx, xy - xw * ry, yy - yw * ry
         fx, fy, fw = f[0] + xw * rt, f[1] + yw * rt, f[2] + ww * rt
-        xw, yw, ww = hold[i] * rx, hold[i] * ry, hold[i] * rw
-        nx, ny = -LINK * s[i], LINK * c[i]
+        xw, yw, ww = hold * rx, hold * ry, hold * rw
+        nx, ny = -LINK * si, LINK * ci
         gx, gy = xx * nx + xy * ny, xy * nx + yy * ny
         m = (xx, xy, yy, xw - gx, yw - gy, nx * (gx - 2.0 * xw) + ny * (gy - 2.0 * yw) + ww)
         f = (fx, fy, -nx * fx - ny * fy + fw)
-        return _link(m, f, i, c, s, a, n, grip, push), jnp.stack(rule)
+        return _link(m, f, ci, si, a, n, gxx, gxy, gyy, px, py), rule
 
-    (m, f), rule = jax.lax.scan(joint, (m, f), jnp.arange(JOINTS), reverse=True)
+    xs = (hold, torque, c[:-1], s[:-1], *[v[:-1] for v in (*grip, *push)])
+    (m, f), rule = jax.lax.scan(joint, (m, f), xs, reverse=True, unroll=UNROLL)
     xx, xy, yy, xw, yw, ww = m
     inv = 1.0 / xx
     hy, hw = xy * inv, xw * inv
@@ -100,45 +108,46 @@ def balance(c, s, drag, hold, torque, grip, push):
     vy = (fy - yw * first) / yy
     vx = inv * (f[0] - xy * vy - xw * first)
 
-    def down(carry, i):
+    def down(carry, x):
         ux, uy, w = carry
-        r = rule[i]
-        ux = ux + LINK * w * s[i]
-        uy = uy - LINK * w * c[i]
-        w = w - (r[0] * ux + r[1] * uy + r[2] * w + r[3])
+        r0, r1, r2, r3, ci, si = x
+        ux = ux + LINK * w * si
+        uy = uy - LINK * w * ci
+        w = w - (r0 * ux + r1 * uy + r2 * w + r3)
         return (ux, uy, w), w
 
-    rest = jax.lax.scan(down, (vx, vy, first), jnp.arange(JOINTS))[1]
+    rest = jax.lax.scan(down, (vx, vy, first), (*rule, c[:-1], s[:-1]), unroll=UNROLL)[1]
     return jnp.concatenate([first[None], rest]), jnp.stack([vx, vy])
 
 
 def step(b, pull, tension, drag, wall, dt, touch_given=True):
     """`Body::step`. Self contact is taken as given, as the Rust slopes take it."""
     cos, sin = b["cos"], b["sin"]
-    links = jnp.stack([cos, sin], -1)
-    front = b["head"] - LINK * jnp.concatenate([jnp.zeros((1, 2)), jnp.cumsum(links[:-1], 0)])
-    touch = touch_self(front, b["angle"], drag[1], dt)
+    before = lambda v: jnp.concatenate([jnp.zeros_like(v[:1]), jnp.cumsum(v[:-1], 0)])
+    fx, fy = b["head"][0] - LINK * before(cos), b["head"][1] - LINK * before(sin)
+    tx, ty = touch_self(fx, fy, b["angle"], drag[1], dt)
     if touch_given:
-        touch = jax.lax.stop_gradient(touch)
-    hold = STIFF * (VISCOSITY / STIFFNESS + dt + MAX_CURVATURE / FASTEST * tension)
-    torque = STIFF * LINK * (MAX_CURVATURE * pull - b["curvature"])
-    mid = front - HALF * links
-    r = jnp.sqrt((mid * mid).sum(-1))
+        tx, ty = jax.lax.stop_gradient(tx), jax.lax.stop_gradient(ty)
+    stiff = col(STIFF, pull)
+    hold = stiff * (VISCOSITY / STIFFNESS + dt + MAX_CURVATURE / FASTEST * tension)
+    torque = stiff * LINK * (MAX_CURVATURE * pull - b["curvature"])
+    mx, my = fx - HALF * cos, fy - HALF * sin
+    r = jnp.sqrt(mx * mx + my * my)
     deep = jnp.maximum(r - wall, 0.0)
     on = jnp.where(deep > 0.0, WALL_STIFFNESS * LINK * dt, 0.0)
-    u = mid / jnp.maximum(r, 1e-6)[:, None]
-    push = touch - WALL_STIFFNESS * LINK * deep[:, None] * u
-    grip = (on * u[:, 0] * u[:, 0], on * u[:, 0] * u[:, 1], on * u[:, 1] * u[:, 1])
+    ux, uy = mx / jnp.maximum(r, 1e-6), my / jnp.maximum(r, 1e-6)
+    push = (tx - WALL_STIFFNESS * LINK * deep * ux, ty - WALL_STIFFNESS * LINK * deep * uy)
+    grip = (on * ux * ux, on * ux * uy, on * uy * uy)
     spin, v = balance(cos, sin, drag, hold, torque, grip, push)
 
-    v = v + jnp.stack([(ARM * spin * sin).sum(), -(ARM * spin * cos).sum()])
+    v = v + jnp.stack([weigh(ARM, spin * sin), -weigh(ARM, spin * cos)])
     angle = b["angle"] + dt * spin
     cos, sin, curvature = trig(angle)
     rel = find_center(b["head"], cos, sin)
     center = b["center"] + dt * v
     head = b["head"] + center - rel
-    ax = jnp.stack([cos.sum(), sin.sum()])
-    size = jnp.maximum(jnp.sqrt((ax * ax).sum()), 1e-6)
-    speed = ((center - b["center"]) * ax).sum() / (size * dt)
+    ax = jnp.stack([cos.sum(0), sin.sum(0)])
+    size = jnp.maximum(jnp.sqrt((ax * ax).sum(0)), 1e-6)
+    speed = ((center - b["center"]) * ax).sum(0) / (size * dt)
     return dict(head=head, angle=angle, cos=cos, sin=sin, curvature=curvature, center=center, speed=speed,
                 contact=deep)

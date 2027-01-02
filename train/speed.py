@@ -1,4 +1,4 @@
-"""Worm steps a second in JAX on CPU, forward or with slopes. Each size runs in its own process so peak memory is
+"""Worm steps a second in JAX on CPU, forward or with slopes, and CPU microseconds per worm step. Each size runs in its own process so peak memory is
 its own.
 
     .venv/bin/python speed.py 128 1024 --steps 200 4000
@@ -47,14 +47,15 @@ def one(n, steps, mode, chunk, runs):
     t = time.perf_counter()
     c = f.lower(genes, setup).compile()
     compiled = time.perf_counter() - t
-    best = float("inf")
+    best, cpu = float("inf"), float("inf")
     for _ in range(runs):
-        t = time.perf_counter()
+        t, u = time.perf_counter(), time.process_time()
         out = jax.block_until_ready(c(genes, setup))
-        best = min(best, time.perf_counter() - t)
+        best, cpu = min(best, time.perf_counter() - t), min(cpu, time.process_time() - u)
     assert np.isfinite(np.asarray(out)).all()
     return dict(n=n, steps=steps, mode=mode, chunk=chunk, compile=round(compiled, 1), run=round(best, 3),
-                rate=round(n * steps / best), peak_mb=round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 2**20),
+                rate=round(n * steps / best),
+                cpu_us=round(cpu / (n * steps) * 1e6, 2), peak_mb=round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 2**20),
                 load=round(os.getloadavg()[0]))
 
 
