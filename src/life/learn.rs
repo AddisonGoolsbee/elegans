@@ -5,7 +5,8 @@ use crate::body::learn::Pose;
 use crate::body::{LINK, joint_stiffness};
 use crate::brain::learn::{Slopes, View, Want};
 use crate::brain::{Anatomy, MUSCLES, NEURONS, SENSES, Sense};
-use crate::lanes::Noise;
+use crate::dish::Blob;
+use crate::lanes::{Noise, exp};
 use crate::worm::HOME;
 
 pub mod outside;
@@ -423,7 +424,7 @@ fn sense_back(
     let food = d.food_at(x, y);
     let oxygen = Dish::<LANES, DROPS>::oxygen(&food);
     let (mut head, mut tail) = ([[0.0f32; LANES]; 2], [[0.0f32; LANES]; 2]);
-    let (salt, lawn) = (&d.salt[0], &d.lawn[0]);
+    let lawn = &d.lawn[0];
     for l in 0..LANES {
         let got = |s: Sense, raw: f32| if raw.abs() < 1.0 { want[s as usize][l] } else { 0.0 };
         let mut field = [0.0f32; 3];
@@ -462,10 +463,17 @@ fn sense_back(
         mind.organ[0][l] += bite * food[l];
         let meal = bite * was.organ[0][l] - 8.0 * air;
 
-        let (dx, dy) = (x[l] - salt.x[l], y[l] - salt.y[l]);
-        let g = -2.0 * salt.tight[l] * field[0] * (now[0][l] - d.salt_base[l]);
-        head[0][l] += g * dx + field[2] * d.warmth_slope[0][l];
-        head[1][l] += g * dy + field[2] * d.warmth_slope[1][l];
+        // The first drop of salt takes what the others leave, so a dish of one sums as it always did.
+        let level = |b: &Blob<LANES>| b.peak[l] * exp(-((x[l] - b.x[l]).powi(2) + (y[l] - b.y[l]).powi(2)) * b.tight[l]);
+        let others: f32 = d.salt[1..].iter().map(level).sum();
+        for (i, b) in d.salt.iter().enumerate() {
+            let own = if i == 0 { now[0][l] - d.salt_base[l] - others } else { level(b) };
+            let g = -2.0 * b.tight[l] * field[0] * own;
+            head[0][l] += g * (x[l] - b.x[l]);
+            head[1][l] += g * (y[l] - b.y[l]);
+        }
+        head[0][l] += field[2] * d.warmth_slope[0][l];
+        head[1][l] += field[2] * d.warmth_slope[1][l];
         let edge = |px: f32, py: f32| {
             let (dx, dy) = (px - lawn.x[l], py - lawn.y[l]);
             let r = (dx * dx + dy * dy).sqrt().max(1e-6);
@@ -482,11 +490,11 @@ fn sense_back(
         let g = got(Sense::Lawn, 0.0) * ramp;
         body.center[0][l] += g * ux;
         body.center[1][l] += g * uy;
-        for (sense, px, py, out) in
-            [(Sense::Repellent, x[l], y[l], &mut head), (Sense::TailRepellent, tx[l], ty[l], &mut tail)]
+        for (sense, px, py, out, drip) in
+            [(Sense::Repellent, x[l], y[l], &mut head, d.drip[0][l]), (Sense::TailRepellent, tx[l], ty[l], &mut tail, d.drip[1][l])]
         {
             let (level, by) = bitter(d, px, py, l);
-            let g = got(sense, level);
+            let g = got(sense, level + drip);
             out[0][l] += g * by[0];
             out[1][l] += g * by[1];
         }

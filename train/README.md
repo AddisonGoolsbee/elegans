@@ -36,6 +36,8 @@ What a loss author has to know:
   steps, as in `sim.worm.live`. `neurons` picks columns of `level` by index into `engine.NEURONS`.
 - `life.facts` holds what the loss may need but can't change: each step's `drip`, `poke` and `salt_base`, each
   worm's `task`, `salt` and `start`, and `way` and `span` for the windows the score in `life.rs` asks for.
+  `events` lists each drop, touch, fade, rise and rain as (worm, step, kind), kinds named in `engine.EVENTS`;
+  `repellent` is the drops on the plate each step, [worms, steps, drops, 4], when any dish has them.
 - Slopes go back as float32 numpy arrays shaped like the trajectory; `np.asarray` of a JAX array will do.
   Parts left out have no slope. The result is the slope along each gene, summed over worms.
 - Taken as given, as in `study`: self contact, hunger, the wall and the touch senses. A worm nearer than 1 mm to
@@ -47,3 +49,10 @@ What a loss author has to know:
 - `keep` is the fade of `study`: how much of a slope survives each step back through brain and bends.
 
 `ava.py` is a whole example: AVA should rise in the second after a drop lands on the nose.
+
+## Dishes from outside
+
+`engine.Life.given` lives dishes built in Python instead of `life::setup`: drag, salt blobs, heading and noise
+per worm, and per step background salt, drips, touches and the repellent on the plate. `engine_measures.live`
+takes what `situations.make` builds, so every kind there runs on the engine, and `engine_measures.take` gives a
+measure and its slopes for `life.back`. `grade.py --engine` grades through it.
