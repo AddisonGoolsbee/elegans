@@ -27,6 +27,10 @@ impl Mark {
 
 pub struct Exam(pub Vec<Mark>);
 
+/// What losing a skill costs on top of the gap itself, and how much a mark may dip by luck.
+const LOSS: f32 = 3.0;
+const SLACK: f32 = 0.04;
+
 impl Exam {
     /// Each skill's credit: half its mean mark and half its worst, so a part that fails can't hide.
     pub fn skills(&self) -> Vec<(&'static str, f32)> {
@@ -38,7 +42,13 @@ impl Exam {
 
     /// How far from full marks, where one big gap weighs more than many small ones. Smoother than the grade.
     pub fn shortfall(&self) -> f32 {
-        100.0 * (self.0.iter().map(|m| (1.0 - m.credit()).powi(2)).sum::<f32>() / self.0.len() as f32).sqrt()
+        self.shortfall_held(&vec![0.0; self.0.len()])
+    }
+
+    /// The same, where each mark under its `floor` costs extra, so one skill can't pay for another.
+    pub fn shortfall_held(&self, floor: &[f32]) -> f32 {
+        let gap = |(m, f): (&Mark, &f32)| 1.0 - m.credit() + LOSS * (f - SLACK - m.credit()).max(0.0);
+        100.0 * (self.0.iter().zip(floor).map(|x| gap(x).powi(2)).sum::<f32>() / self.0.len() as f32).sqrt()
     }
 
     /// Mean of the skills, in percent.

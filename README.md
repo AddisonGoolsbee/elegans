@@ -35,7 +35,7 @@ target/release/elegans learn runs/mine.json --lesson gaits --dishes 2 --gens 500
 target/release/elegans learn runs/mine.json --lesson switch --dishes 2 --gens 1500 --rate 0.01 --seeking 0 --cells 0.3              # then changing between the two
 target/release/elegans learn runs/mine.json --lesson hold --dishes 2 --gens 4000 --rate 0.011 --seeking 10 --cells 0.3             # then salt
 target/release/elegans learn runs/mine.json --lesson all --dishes 2 --gens 9000 --rate 0.01 --worth turn=40,steer=10,salt=0 --clip 3 --cells 0.3   # then brief drops, fading salt and pokes
-target/release/elegans hone runs/honed.json --from runs/mine.json --tries 2000   # then small random changes, kept when the worm does better
+target/release/elegans hone runs/honed.json --from runs/mine.json --tries 2000   # then small random changes, kept when the worm does better and loses nothing `models/worm.json` can do
 target/release/elegans exam runs/mine.json    # one grade for everything it can do, on dishes it never trained on
 target/release/elegans lab runs/mine.json     # against published measurements of real worms
 cargo run --release --example atlas runs/mine.json runs/pokes.csv 3 50 500 7 && uv run data/atlas.py runs/pokes.csv   # poke each neuron, against real worms

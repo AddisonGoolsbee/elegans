@@ -82,6 +82,9 @@ enum Cmd {
         /// Worm to start from
         #[arg(long)]
         from: PathBuf,
+        /// Worm whose skills must not be lost
+        #[arg(long, default_value = "models/worm.json")]
+        hold: PathBuf,
         /// Relatives to move some genes toward or away from
         #[arg(long)]
         kin: Vec<PathBuf>,
@@ -153,11 +156,11 @@ fn main() {
             let g = start.map_or_else(|| Genome::start(&a), |p| Genome::read(&a, p));
             learn(&a, g, &Course { dishes, gens, rate, seconds, keep, clip, shake, cells, seeking, worth, lesson, seed }, &out);
         }
-        Cmd::Hone { out, from, kin, tries, seed } => {
+        Cmd::Hone { out, from, hold, kin, tries, seed } => {
             let a = Anatomy::load();
             let kin: Vec<Vec<f32>> = kin.iter().map(|k| Genome::read(&a, k).genes).collect();
             assert!(!out.exists(), "{} is there already", out.display());
-            hone(&a, Genome::read(&a, &from), &kin, tries, seed, &out);
+            hone(&a, Genome::read(&a, &from), &Genome::read(&a, &hold).genes, &kin, tries, seed, &out);
         }
         Cmd::Exam { models, paper } => {
             let a = Anatomy::load();

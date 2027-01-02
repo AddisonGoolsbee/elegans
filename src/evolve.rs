@@ -1,6 +1,6 @@
 //! Two ways to improve a genome. `evolve` tries pairs of opposite random tweaks and moves toward the
 //! ones that did better. `learn` runs lives backwards to get the slope along every gene at once.
-use crate::exam::exam;
+use crate::exam::{Mark, exam};
 use crate::brain::Anatomy;
 use crate::life::learn::{Aim, priced, study};
 use crate::life::{Lesson, PAIR, Score, TERMS, Worn, lesson, live, setup};
@@ -351,15 +351,24 @@ const SPREADS: [usize; 4] = [5, 40, 400, usize::MAX];
 const POOLED: usize = 20;
 
 /// Tries small random changes and keeps the ones that do better on the exam. Slopes can't see a worm decide to
-/// turn back or not, and this can. Part of the tries move some genes toward or away from those of `kin`.
-pub fn hone(a: &Anatomy, mut from: Genome, kin: &[Vec<f32>], tries: usize, seed: u32, out: &Path) -> Genome {
+/// turn back or not, and this can. Part of the tries move some genes toward or away from those of `kin`, and no
+/// skill of `hold` may be lost.
+pub fn hone(a: &Anatomy, mut from: Genome, hold: &[f32], kin: &[Vec<f32>], tries: usize, seed: u32, out: &Path) -> Genome {
     let mut r = Mt::new(seed);
-    let grade = |g: &[f32], paper: usize| exam(a, g, HONED_ON[paper]).shortfall();
     let limits = a.limits();
     // A nudge too small to matter still moves a paper by 0.3 to 0.6, as tiny differences grow over a long life.
     // So nothing counts on one lucky grade: wins are graded again nudged, and the best worm's grade is a mean of such.
+    let nudged = |g: &[f32], r: &mut Mt| -> Vec<f32> {
+        (0..a.at.len).map(|i| (g[i] + 1e-5 * a.scale[i] * r.normal() as f32).clamp(limits[i][0], limits[i][1])).collect()
+    };
+    let held: Vec<Vec<f32>> = (0..4)
+        .flat_map(|_| HONED_ON)
+        .map(|p| exam(a, &nudged(hold, &mut r), p).0.iter().map(Mark::credit).collect())
+        .collect();
+    let floor: Vec<f32> = (0..held[0].len()).map(|m| held.iter().map(|h| h[m]).sum::<f32>() / held.len() as f32).collect();
+    let grade = |g: &[f32], paper: usize| exam(a, g, HONED_ON[paper]).shortfall_held(&floor);
     let again = |g: &[f32], r: &mut Mt| -> [f32; HONED_ON.len()] {
-        let near: Vec<f32> = (0..a.at.len).map(|i| (g[i] + 1e-5 * a.scale[i] * r.normal() as f32).clamp(limits[i][0], limits[i][1])).collect();
+        let near = nudged(g, r);
         std::array::from_fn(|p| grade(&near, p))
     };
     let mut best = again(&from.genes, &mut r);
