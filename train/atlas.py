@@ -2,7 +2,7 @@
 
     target/release/settle models/worm.json > runs/worm.settled.json
     uv run python atlas.py score runs/worm.settled.json
-    uv run python atlas.py train runs/worm.settled.json by_class runs/worm-by_class.json 300 0.02 0
+    uv run python atlas.py train runs/worm.settled.json by_class runs/worm-by_class.json 300 0.02 0 32 8
 
 `settle` (train/settle) gives the genes, their limits and the senses the held worm has, the same as `atlas.rs`.
 """
@@ -99,7 +99,7 @@ def settle(d, genes, out):
     return jnp.asarray(json.loads(got)["senses"], jnp.float32)
 
 
-def train(path, way, out, steps, rate, pull, every=25):
+def train(path, way, out, steps, rate, pull, cols, lanes, every=25):
     """Adam on the atlas loss. `pull` draws each gene back toward where it started, by `rate * pull` of the way each
     step, so genes settle within about 1 / `pull` of the start."""
     d, start, lo, hi = read(path)
@@ -116,7 +116,7 @@ def train(path, way, out, steps, rate, pull, every=25):
         score = table(full(start, senses))
         show("step 0", score)
         best = (score[f"{way} train"], start)
-    step = atlas_loss(senses, rng, way)
+    step = atlas_loss(senses, rng, way, cols, lanes)
     for k in range(k0 + 1, steps + 1):
         t, cpu = time.time(), time.process_time()
         v, grad = step(g)
@@ -128,7 +128,7 @@ def train(path, way, out, steps, rate, pull, every=25):
         if k % every == 0:
             now = np.asarray(g)
             senses = settle(d, now, out + ".now")
-            step = atlas_loss(senses, rng, way)
+            step = atlas_loss(senses, rng, way, cols, lanes)
             score = table(full(now, senses))
             show(f"step {k}", score)
             if score[f"{way} train"] > best[0]:
@@ -156,4 +156,5 @@ if __name__ == "__main__":
         d, before, _, _ = read(sys.argv[2])
         moved(d, before, read(sys.argv[3])[1])
     elif sys.argv[1] == "train":
-        train(sys.argv[2], sys.argv[3], sys.argv[4], int(sys.argv[5]), float(sys.argv[6]), float(sys.argv[7]))
+        train(sys.argv[2], sys.argv[3], sys.argv[4], int(sys.argv[5]), float(sys.argv[6]), float(sys.argv[7]),
+              int(sys.argv[8]), int(sys.argv[9]))
