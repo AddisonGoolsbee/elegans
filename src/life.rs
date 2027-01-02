@@ -395,7 +395,7 @@ pub type Fallen = Vec<(usize, [Lanes; 2])>;
 
 impl Setup {
     /// Lands the drops due at a step next to the worms.
-    fn rain(&self, k: usize, heads: &[Lanes; 2], center: &[Lanes; 2], fallen: &mut Fallen) {
+    pub fn rain(&self, k: usize, heads: &[Lanes; 2], center: &[Lanes; 2], fallen: &mut Fallen) {
         let Some(since) = (k + DELAY).checked_sub(SETTLE_STEPS).filter(|s| s % WINDOW == 0) else { return };
         if self.lanes(Task::Rain).next().is_none() {
             return;
@@ -411,7 +411,7 @@ impl Setup {
     }
 
     /// The repellent lying on the plate at a step.
-    fn puddles(&self, k: usize, fallen: &Fallen, d: &mut Dish<LANES, DROPS>) {
+    pub fn puddles(&self, k: usize, fallen: &Fallen, d: &mut Dish<LANES, DROPS>) {
         for l in self.lanes(Task::Rain) {
             let landed = fallen.iter().rev().filter(|(at, p)| *at <= k && p[0][l].is_finite());
             let mut spots = landed.take(DROPS);

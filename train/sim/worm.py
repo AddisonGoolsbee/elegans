@@ -19,9 +19,9 @@ WORK = (body.STIFF * body.LINK * body.LINK * body.MAX_CURVATURE / DT).astype(np.
 
 
 def blob_at(blob, p):
-    x, y, peak, tight = blob
-    d = p - jnp.stack([x, y])
-    return peak * jnp.exp(-(d * d).sum() * tight)
+    """Sum over blobs, each [..., 4] as x, y, peak, tight."""
+    d = p - blob[..., :2]
+    return (blob[..., 2] * jnp.exp(-(d * d).sum(-1) * blob[..., 3])).sum()
 
 
 def past_edge(lawn, p):
@@ -53,7 +53,7 @@ def hatch(dish, heading, noise):
                 time=jnp.zeros(()), noise=noise)
 
 
-def sense(w, b, dish, salt_base, drip, poke):
+def sense(w, b, dish, salt_base, drip, poke, repellent):
     """`Worm::sense`. Returns the senses and the worm with its adaptation moved on."""
     bd = w["body"]
     head = bd["head"]
@@ -74,8 +74,8 @@ def sense(w, b, dish, salt_base, drip, poke):
         "OdorUp": jnp.maximum(10.0 * rise[1], 0.0),
         "OdorDown": jnp.maximum(-10.0 * rise[1], 0.0),
         "FoodSmell": now[1],
-        "Repellent": blob_at(dish["repellent"], head) + drip[0],
-        "TailRepellent": blob_at(dish["repellent"], tail) + drip[1],
+        "Repellent": blob_at(repellent, head) + drip[0],
+        "TailRepellent": blob_at(repellent, tail) + drip[1],
         "Warming": gate * 8.0 * (now[2] - used[2]),
         "Oxygen": (oxygen - 13.0) / 8.0,
         "OxygenDrop": jnp.maximum(w["oxygen_was"] - oxygen, 0.0) / 4.0,
@@ -94,9 +94,10 @@ def sense(w, b, dish, salt_base, drip, poke):
     return senses, food, w
 
 
-def step(w, b, dish, tick, salt_base, drip, poke):
-    """`Worm::step`. Hunger and self contact are taken as given."""
-    senses, food, w = sense(w, b, dish, salt_base, drip, poke)
+def step(w, b, dish, tick, salt_base, drip, poke, repellent):
+    """`Worm::step`. Hunger and self contact are taken as given. `repellent` is the drops on the plate this step,
+    [DROPS, 4], given as data: Rust places rain by where the worm was, and its slopes take that as given too."""
+    senses, food, w = sense(w, b, dish, salt_base, drip, poke, repellent)
     mind, noise = brain.mind_step(b, w["mind"], senses, w["body"]["curvature"], tick, w["noise"])
     before = w["body"]["curvature"]
     pull, tension = brain.pull(mind["muscle"])
@@ -111,18 +112,18 @@ KEEP = ("center", "angle", "curvature", "speed")
 
 
 def live(b, dish, heading, noise, schedule, keep=KEEP, chunk=None):
-    """One worm's life. `schedule` holds the background salt, drips and pokes at each step. Returns what `keep`
-    names at each step: body parts, or `level`, `muscle`, `senses`, `head`, `hunger`.
+    """One worm's life. `schedule` holds the background salt, drips, pokes and repellent drops at each step.
+    Returns what `keep` names at each step: body parts, or `level`, `muscle`, `senses`, `head`, `hunger`.
     With `chunk`, the reverse pass keeps only every chunk-th state and runs the rest again."""
     steps = schedule["salt_base"].shape[0]
 
     def one(w, x):
-        k, salt_base, drip, poke = x
-        w, senses = step(w, b, dish, k, salt_base, drip, poke)
+        k, salt_base, drip, poke, repellent = x
+        w, senses = step(w, b, dish, k, salt_base, drip, poke, repellent)
         seen = {**w["body"], **w["mind"], "senses": senses, "hunger": w["hunger"]}
         return w, {n: seen[n] for n in keep}
 
-    xs = (jnp.arange(steps), schedule["salt_base"], schedule["drip"], schedule["poke"])
+    xs = (jnp.arange(steps), schedule["salt_base"], schedule["drip"], schedule["poke"], schedule["repellent"])
     w = hatch(dish, heading, noise)
     if chunk is None:
         return jax.lax.scan(one, w, xs)[1]
@@ -140,9 +141,11 @@ def live(b, dish, heading, noise, schedule, keep=KEEP, chunk=None):
 def setup_of(d):
     """A dumped `Setup` as per-worm arrays, worms first."""
     f = lambda a: jnp.asarray(np.moveaxis(a, -1, 0))
-    dish = dict(drag=f(d["drag"]), wall=jnp.full(16, d["wall"][0]), salt=f(d["salt"]), repellent=f(d["repellent"]),
-                lawn=f(d["lawn"]), warmth=f(d["warmth"]), salt_base0=f(d["salt_base0"]))
-    schedule = dict(salt_base=f(d["salt_base"])[:, :, 0], drip=f(d["drip"]), poke=f(d["poke"]))
+    dish = dict(drag=f(d["drag"]), wall=jnp.full(16, d["wall"][0]), salt=f(d["salt"]), lawn=f(d["lawn"]),
+                warmth=f(d["warmth"]), salt_base0=f(d["salt_base0"]))
+    bad = f(d["repellent"])
+    schedule = dict(salt_base=f(d["salt_base"])[:, :, 0], drip=f(d["drip"]), poke=f(d["poke"]),
+                    repellent=bad.reshape(bad.shape[:2] + (-1, 4)))
     noise = jnp.asarray(brain.seeds(int(d["seed"][0])))
     return dish, f(d["heading"]), noise, schedule
 
