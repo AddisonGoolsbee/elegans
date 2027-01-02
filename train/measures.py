@@ -168,8 +168,9 @@ def wander(t):
 
 # Salt.
 def far(t, s):
-    d = t["head"] - s["peak"]
-    return jnp.sqrt((d * d).sum(-1) + 1e-6)
+    """Distance to the nearest peak, where `peak` is [2] or [peaks, 2]."""
+    d = t["head"][:, None] - s["peak"].reshape(-1, 2)
+    return jnp.sqrt((d * d).sum(-1) + 1e-6).min(-1)
 
 
 def salt_step(t, s):
@@ -195,6 +196,7 @@ def stay(t, s):
 def steer_step(t, s):
     """Price of each window's turn next to what the measured law asks, 0 to 1, weighted by how much of the
     window it crawled ahead and by how far the salt still is."""
+    assert s["peak"].shape == (2,), "steering follows one peak"
     f = facing(t)
     c = t["center"]
     d = s["peak"] - c[:-WINDOW]

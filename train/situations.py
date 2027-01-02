@@ -90,7 +90,7 @@ class Dish:
                     lawn=jnp.tile(jnp.array([0.0, 0.0, 1.0, 0.0]), (self.n, 1)),
                     warmth=jnp.tile(jnp.array([20.0, 0.0, 0.0]), (self.n, 1)), salt_base0=f(self.salt_base[:, 0]))
         schedule = dict(salt_base=f(self.salt_base), drip=f(self.drip), poke=f(self.poke), repellent=f(self.repellent))
-        info = dict(peak=f(self.salt[:, :2]), start=f(self.start), repellent=f(self.repellent), event=f(self.event))
+        info = dict(peak=f(self.salt[..., :2]), start=f(self.start), repellent=f(self.repellent), event=f(self.event))
         return dish, f(self.heading), jnp.asarray(brain.seeds(seed, self.n)), schedule, info
 
 
@@ -176,6 +176,16 @@ def side_drop(d, quick, twin=None):
     d.put_repellent(mid[:, 0] - side * along[:, 1], mid[:, 1] + side * along[:, 0], at)
 
 
+def two_salts(d, quick):
+    """Two drops of salt 4.5 mm off, one about ahead and one about behind. Every trained dish has one."""
+    toward = d.heading + d.u(-0.75, 0.75)
+    one = np.stack([4.5 * np.cos(toward), 4.5 * np.sin(toward), np.full(d.n, 60.0), np.full(d.n, 1 / 12.5)], -1)
+    back = toward + np.pi + d.u(-0.5, 0.5)
+    two = np.stack([4.5 * np.cos(back), 4.5 * np.sin(back), np.full(d.n, 60.0), np.full(d.n, 1 / 12.5)], -1)
+    d.salt = np.stack([one, two], 1).astype(np.float32)
+    d.start[:] = 4.5
+
+
 def long_salt(d, quick):
     """Five minutes by a narrow drop of salt 1.95 mm away, as the exam's narrow drop."""
     toward = d.heading + d.u(-1.5, 1.5)
@@ -220,7 +230,8 @@ KINDS = {
     "fade": Kind(fade, SHORT, True, FLEE + ("known",)),
     "front": Kind(front, SHORT, True, FLEE + ("known",)),
     "rear": Kind(rear, SHORT, True, ("quicken", "turned")),
-    "behind": Kind(behind, 12000, False, SEEK + ("dose", "longest in")),
+    "behind": Kind(behind, 12000, True, SEEK + ("dose", "longest in")),
+    "two salts": Kind(two_salts, 12000, False, ("salt", "closest", "stay")),
     "side drop": Kind(side_drop, SHORT, False, FLEE + ("dose", "longest in", "away"), twin=True),
     "long salt": Kind(long_salt, 30000, False, SEEK),
     "grippy": Kind(grippy, 12000, False, ("salt", "closest", "stay", "gait ahead", "speed")),
