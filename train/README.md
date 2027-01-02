@@ -41,7 +41,9 @@ What a loss author has to know:
 - Taken as given, as in `study`: self contact, hunger, the wall and the touch senses. A worm nearer than 1 mm to
   the wall stops the run.
 - Memory: a kept part costs 4 bytes per worm, step and column, twice over once its slopes are in. The way back
-  keeps the worms every `chunk` steps and lives each chunk again, about one more forward pass.
+  keeps the worms every `chunk` steps, about 7 KB a worm each, and lives each chunk again, about one more
+  forward pass. `shape` over 40 s through `curvature` took 1.7 MB a worm in all.
+- The engine's threads follow `RAYON_NUM_THREADS`.
 - `keep` is the fade of `study`: how much of a slope survives each step back through brain and bends.
 
 `ava.py` is a whole example: AVA should rise in the second after a drop lands on the nose.
