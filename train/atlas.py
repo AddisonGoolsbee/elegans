@@ -1,5 +1,6 @@
 """Train the brain to answer pokes as real worms do, on one half of the atlas pairs, and score both halves.
 
+    CARGO_TARGET_DIR=target cargo build --release --manifest-path train/settle/Cargo.toml
     target/release/settle models/worm.json > runs/worm.settled.json
     uv run python atlas.py score runs/worm.settled.json
     uv run python atlas.py train runs/worm.settled.json by_class runs/worm-by_class.json 300 0.02 0 32 8
