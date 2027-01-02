@@ -1,8 +1,8 @@
 """Grade worm files on every kind of situation, trained kinds and unseen kinds apart.
 
-    uv run python grade.py ../models/worm.json untrained --json out/grade.json [--rust exam.txt]
+    uv run python grade.py ../models/worm.json untrained --json out/grade.json [--rust exam.txt] [--engine]
 
-`untrained` stands for the brain training starts from. `--rust` takes what `exam` printed for the same worms,
+`untrained` stands for the brain training starts from. `--engine` lives the lives in Rust instead of JAX. `--rust` takes what `exam` printed for the same worms,
 in the same order, and lines each mark up with the measure nearest it."""
 import argparse
 import json
@@ -17,6 +17,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
+import engine_measures as E
 import measures as M
 import situations as S
 from sim import brain, worm
@@ -118,9 +119,12 @@ def genes_of(path):
 
 
 _rollouts = {}
+ENGINE = False
 
 
 def rollout(genes, dish, heading, noise, schedule, keep):
+    if ENGINE:
+        return E.live(genes, dish, heading, noise, schedule, keep).trajectory
     if keep not in _rollouts:
         _rollouts[keep] = jax.jit(lambda g, d, h, n, s: worm.rollout(g, A, d, h, n, s, keep))
     return _rollouts[keep](genes, dish, heading, noise, schedule)
@@ -256,8 +260,13 @@ def main():
     p.add_argument("worms", nargs="+")
     p.add_argument("--json", type=Path, required=True)
     p.add_argument("--rust", type=Path)
+    p.add_argument("--engine", action="store_true")
     args = p.parse_args()
+    global ENGINE
+    ENGINE = args.engine
+    clock = time.time()
     grades = {w: grade(w) for w in args.worms}
+    print(f"graded in {time.time() - clock:.0f} s")
     args.json.parent.mkdir(parents=True, exist_ok=True)
     args.json.write_text(json.dumps({"grades": jsonable(grades)}))
     report(grades)

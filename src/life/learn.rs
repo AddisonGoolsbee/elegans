@@ -490,11 +490,11 @@ fn sense_back(
         let g = got(Sense::Lawn, 0.0) * ramp;
         body.center[0][l] += g * ux;
         body.center[1][l] += g * uy;
-        for (sense, px, py, out) in
-            [(Sense::Repellent, x[l], y[l], &mut head), (Sense::TailRepellent, tx[l], ty[l], &mut tail)]
+        for (sense, px, py, out, drip) in
+            [(Sense::Repellent, x[l], y[l], &mut head, d.drip[0][l]), (Sense::TailRepellent, tx[l], ty[l], &mut tail, d.drip[1][l])]
         {
             let (level, by) = bitter(d, px, py, l);
-            let g = got(sense, level);
+            let g = got(sense, level + drip);
             out[0][l] += g * by[0];
             out[1][l] += g * by[1];
         }
