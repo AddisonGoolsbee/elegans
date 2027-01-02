@@ -73,6 +73,9 @@ def test_every_measure_has_slopes(name):
     genes = jnp.asarray(grade.genes_of(MODEL))
     dish, heading, noise, schedule, info = S.make(name, WORMS, 3, quick=True)
     keep = S.keep(name, quick=True)
+    if S.KINDS[name].twin:
+        twin = grade.rollout(genes, dish, heading, noise, schedule, keep)
+        dish, heading, noise, schedule, info = S.make(name, WORMS, 3, quick=True, twin=twin)
     life = grade.rollout(genes, dish, heading, noise, schedule, keep)
     names = S.KINDS[name].measures
     assert len(names) <= MOST

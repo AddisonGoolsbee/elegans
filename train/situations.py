@@ -33,7 +33,7 @@ class Dish:
         self.n, self.steps, self.rng = n, steps, rng
         self.drag = np.tile(np.array(AGAR, np.float32), (n, 1))
         self.salt = np.tile(np.array([0, 0, 0, 1], np.float32), (n, 1))
-        self.repellent = np.tile(np.array([0, 0, 0, 1], np.float32), (n, 1))
+        self.repellent = np.tile(np.array([0, 0, 0, 1], np.float32), (n, steps, 1, 1))
         self.heading = rng.uniform(0, 2 * np.pi, n).astype(np.float32)
         self.salt_base = np.full((n, steps), BASE, np.float32)
         self.drip = np.zeros((n, steps, 2), np.float32)
@@ -71,8 +71,11 @@ class Dish:
         c, s = np.cos(self.heading), np.sin(self.heading)
         return far * c - aside * s, far * s + aside * c
 
-    def put_repellent(self, x, y, peak=1.0, tight=1.0):
-        self.repellent[:, 0], self.repellent[:, 1], self.repellent[:, 2], self.repellent[:, 3] = x, y, peak, tight
+    def put_repellent(self, x, y, at=None):
+        """A patch, peak 1 and 1 mm across as in the exam, on the plate from step `at` of each worm, or from the start."""
+        on = np.ones((self.n, self.steps), bool) if at is None else self.k >= at[:, None]
+        r = self.repellent[:, :, 0]
+        r[..., 0], r[..., 1], r[..., 2] = np.where(on, x[:, None], 0), np.where(on, y[:, None], 0), on
 
     def during(self, at, long):
         return ((self.k >= at[:, None]) & (self.k < (at + long)[:, None])).astype(np.float32)
@@ -83,10 +86,10 @@ class Dish:
 
     def rollout_args(self, seed):
         f = lambda a: jnp.asarray(a)
-        dish = dict(drag=f(self.drag), wall=jnp.full(self.n, PLATE), salt=f(self.salt), repellent=f(self.repellent),
+        dish = dict(drag=f(self.drag), wall=jnp.full(self.n, PLATE), salt=f(self.salt),
                     lawn=jnp.tile(jnp.array([0.0, 0.0, 1.0, 0.0]), (self.n, 1)),
                     warmth=jnp.tile(jnp.array([20.0, 0.0, 0.0]), (self.n, 1)), salt_base0=f(self.salt_base[:, 0]))
-        schedule = dict(salt_base=f(self.salt_base), drip=f(self.drip), poke=f(self.poke))
+        schedule = dict(salt_base=f(self.salt_base), drip=f(self.drip), poke=f(self.poke), repellent=f(self.repellent))
         info = dict(peak=f(self.salt[:, :2]), start=f(self.start), repellent=f(self.repellent), event=f(self.event))
         return dish, f(self.heading), jnp.asarray(brain.seeds(seed, self.n)), schedule, info
 
@@ -106,7 +109,7 @@ def salt(d, quick):
 
 def patch(d, quick):
     d.grip()
-    d.put_repellent(*d.ahead(4.0, d.u(-0.75, 0.75)))
+    d.put_repellent(*d.ahead(np.full(d.n, 4.0), d.u(-0.75, 0.75)))
 
 
 def drop(d, quick):
@@ -161,10 +164,16 @@ def behind(d, quick):
     d.put_repellent(2.5 * np.cos(toward), 2.5 * np.sin(toward))
 
 
-def side_drop(d, quick):
-    """A drop on the middle of its body, a little to one side, there from the start."""
+def side_drop(d, quick, twin=None):
+    """A drop on the middle of its body from one side, 0.3 mm off, landing where a twin without it had got to."""
     side = np.where(d.u(0, 1) < 0.5, -0.3, 0.3)
-    d.put_repellent(*d.ahead(-0.5, side))
+    at = d.when(quick)
+    if twin is None:
+        return
+    rows = np.arange(d.n)
+    mid, head = np.asarray(twin["center"])[rows, at], np.asarray(twin["head"])[rows, at]
+    along = (head - mid) / np.linalg.norm(head - mid, axis=-1, keepdims=True)
+    d.put_repellent(mid[:, 0] - side * along[:, 1], mid[:, 1] + side * along[:, 0], at)
 
 
 def long_salt(d, quick):
@@ -195,6 +204,7 @@ class Kind(NamedTuple):
     steps: int
     trained: bool
     measures: tuple
+    twin: bool = False
 
 
 GAIT = ("gait ahead", "joints ahead", "gait back", "joints back")
@@ -211,7 +221,7 @@ KINDS = {
     "front": Kind(front, SHORT, True, FLEE + ("known",)),
     "rear": Kind(rear, SHORT, True, ("quicken", "turned")),
     "behind": Kind(behind, 12000, False, SEEK + ("dose", "longest in")),
-    "side drop": Kind(side_drop, SHORT, False, ("backed", "dose", "longest in", "away")),
+    "side drop": Kind(side_drop, SHORT, False, FLEE + ("dose", "longest in", "away"), twin=True),
     "long salt": Kind(long_salt, 30000, False, SEEK),
     "grippy": Kind(grippy, 12000, False, ("salt", "closest", "stay", "gait ahead", "speed")),
     "slow fade": Kind(slow_fade, SHORT, False, FLEE),
@@ -228,9 +238,10 @@ def keep(name, quick=False):
     return parts + ("level",) if reads and (quick or k.steps <= SHORT) else parts
 
 
-def make(name, n, seed, quick=False):
-    """`rollout`'s dish, heading, noise and schedule for n worms of a kind, and what each met: `info`."""
+def make(name, n, seed, quick=False, twin=None):
+    """`rollout`'s dish, heading, noise and schedule for n worms of a kind, and what each met: `info`. Kinds with
+    `twin` place things by where the worm is: make them once, live them, and make them again with that life."""
     k = KINDS[name]
     d = Dish(n, QUICK if quick else k.steps, np.random.default_rng(seed))
-    k.make(d, quick)
+    k.make(d, quick, twin) if k.twin else k.make(d, quick)
     return d.rollout_args(seed)

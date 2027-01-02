@@ -2,7 +2,8 @@
 
 A life `t` holds arrays over steps: `center` and `head` [T, 2], `angle` [T, 25], `curvature` [T, 24], `speed` [T],
 and `level` [T, 302] where neurons are asked about. `s` holds what the dish and its events were for that worm:
-`peak` [2] and `start` for salt, `repellent` [4], and `event` [2], the steps things happened.
+`peak` [2] and `start` for salt, `repellent` [T, drops, 4] on the plate at each step, and `event` [2], the steps
+things happened.
 Each measure gives one number for one worm; `vmap` them over worms. Pass marks live in `grade.py`, not here."""
 import json
 from pathlib import Path
@@ -214,9 +215,9 @@ def steer(t, s):
 # Repellent on the plate.
 def repellent_step(t, s):
     """Repellent at the nose."""
-    x, y, peak, tight = s["repellent"]
-    d = t["head"] - jnp.stack([x, y])
-    return peak * jnp.exp(-(d * d).sum(-1) * tight)
+    r = s["repellent"]
+    d = t["head"][:, None] - r[..., :2]
+    return (r[..., 2] * jnp.exp(-(d * d).sum(-1) * r[..., 3])).sum(-1)
 
 
 def dose(t, s):

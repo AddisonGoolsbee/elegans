@@ -155,6 +155,9 @@ def grade(path):
     for i, name in enumerate(S.KINDS):
         clock = time.time()
         dish, heading, noise, schedule, info = S.make(name, WORMS, SEED + 1000 * i)
+        if S.KINDS[name].twin:
+            twin = rollout(genes, dish, heading, noise, schedule, S.keep(name))
+            dish, heading, noise, schedule, info = S.make(name, WORMS, SEED + 1000 * i, twin=twin)
         t = rollout(genes, dish, heading, noise, schedule, S.keep(name))
         got[name] = {m: np.asarray(v) for m, v in measure(name, t, info).items()}
         print(f"  {path} {name}: {time.time() - clock:.0f} s", flush=True)
