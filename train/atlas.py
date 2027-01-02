@@ -120,6 +120,9 @@ def train(path, way, out, steps, cols=32, lanes=8, rate=0.02, every=25):
             show(f"step {k}", score)
             if score[f"{way} train"] > best[0]:
                 best = (score[f"{way} train"], now.copy())
+            with open(Path(out).with_suffix(".seen"), "ab") as f:
+                pickle.dump((k, score, now), f)
+        if k % 5 == 0:
             keep.write_bytes(pickle.dumps((k, g, state, rng, best)))
     print(f"kept train half {best[0]:.3f}")
     write(d, best[1], out)
