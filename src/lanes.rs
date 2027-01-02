@@ -60,6 +60,11 @@ impl<const L: usize> Noise<L> {
         Self(s)
     }
 
+    /// Picks up where another stream stood, one state per lane.
+    pub fn of(state: [u32; L]) -> Self {
+        Self(state)
+    }
+
     /// Uniform in [-1, 1).
     #[inline(always)]
     pub fn next(&mut self) -> F<L> {
